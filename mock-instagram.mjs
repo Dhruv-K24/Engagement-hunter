@@ -100,6 +100,39 @@ app.get("/api/real-log", (_req, res) => {
   res.json(realSessionLog);
 });
 
+app.get("/api/live-analysis", (_req, res) => {
+  if (realSessionLog.length === 0) return res.json({ error: "No live session data" });
+
+  const personas = buildPersonas();
+  const feed = realSessionLog.map(e => {
+    let action = "browse";
+    let type = "passive";
+    if (e.type === "target" && e.detail && e.detail.includes("LIKED")) {
+      action = "like"; type = "real";
+    } else if (e.type === "decoy" || (e.type === "explore" && e.detail && e.detail.includes("liked"))) {
+      action = "like"; type = "decoy";
+    } else if (e.type === "search") {
+      action = "search"; type = "passive";
+    } else if (e.type === "reels") {
+      action = "reel"; type = "passive";
+    } else if (e.type === "explore") {
+      action = "browse"; type = "passive";
+    } else if (e.type === "target") {
+      action = "browse"; type = "real";
+    }
+    return { persona: e.persona, type, action, timestamp: e.time };
+  }).filter(e => e.persona);
+
+  const usedIds = [...new Set(feed.map(e => e.persona))];
+  const usedPersonas = personas.filter(p => usedIds.includes(p.id));
+  if (usedPersonas.length === 0) {
+    const fakeP = { id: usedIds[0] || "live", name: "live_persona", interests: { primary: [] }, account: { accountAge: 365, followerCount: 500, followingCount: 300, postCount: 50 } };
+    usedPersonas.push(fakeP);
+  }
+
+  res.json(runAnalysis(usedPersonas, feed));
+});
+
 app.get("/api/activity", (_req, res) => {
   res.json(activityFeed.slice(-500));
 });
@@ -485,15 +518,15 @@ function dashboardHTML() {
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg: #080810;
-  --bg-card: rgba(255,255,255,0.04);
-  --bg-card-hover: rgba(255,255,255,0.07);
-  --bg-glass: rgba(255,255,255,0.05);
-  --border: rgba(255,255,255,0.07);
-  --border-hover: rgba(255,255,255,0.15);
-  --text: #f0f0f5;
-  --text-dim: #8888a0;
-  --text-muted: #55556a;
+  --bg: #c8cad2;
+  --bg-card: rgba(220,222,230,0.85);
+  --bg-card-hover: rgba(225,227,235,0.95);
+  --bg-glass: rgba(210,212,220,0.7);
+  --border: rgba(0,0,0,0.1);
+  --border-hover: rgba(0,0,0,0.18);
+  --text: #1a1a2e;
+  --text-dim: #3d3d55;
+  --text-muted: #6a6a80;
   --ig-orange: #f09433;
   --ig-red: #e6683c;
   --ig-pink: #dc2743;
@@ -502,14 +535,16 @@ function dashboardHTML() {
   --accent: var(--ig-orange);
   --accent-pink: var(--ig-pink);
   --accent-purple: var(--ig-purple);
-  --green: #34d399;
-  --yellow: #fbbf24;
-  --red: #f87171;
-  --blue: #60a5fa;
+  --green: #16a34a;
+  --yellow: #d97706;
+  --red: #dc2626;
+  --blue: #2563eb;
   --radius: 16px;
   --radius-sm: 10px;
   --radius-xs: 6px;
   --ig-gradient: linear-gradient(135deg, var(--ig-orange), var(--ig-red), var(--ig-pink), var(--ig-magenta), var(--ig-purple));
+  --shadow-card: 0 1px 3px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.04);
+  --shadow-card-hover: 0 2px 8px rgba(0,0,0,0.08), 0 8px 24px rgba(0,0,0,0.06);
 }
 
 body {
@@ -525,19 +560,11 @@ body::before {
   position: fixed;
   inset: 0;
   background:
-    radial-gradient(ellipse 700px 500px at 15% 5%, rgba(240,148,51,0.1), transparent),
-    radial-gradient(ellipse 600px 600px at 85% 15%, rgba(188,24,136,0.08), transparent),
-    radial-gradient(ellipse 500px 400px at 50% 90%, rgba(220,39,67,0.06), transparent),
-    radial-gradient(ellipse 300px 300px at 70% 50%, rgba(96,165,250,0.04), transparent);
+    radial-gradient(ellipse 700px 500px at 15% 5%, rgba(240,148,51,0.05), transparent),
+    radial-gradient(ellipse 600px 600px at 85% 15%, rgba(188,24,136,0.04), transparent),
+    radial-gradient(ellipse 500px 400px at 50% 90%, rgba(220,39,67,0.03), transparent);
   pointer-events: none;
   z-index: 0;
-  animation: ambientShift 20s ease-in-out infinite alternate;
-}
-
-@keyframes ambientShift {
-  0% { opacity: 1; }
-  50% { opacity: 0.7; }
-  100% { opacity: 1; }
 }
 
 /* ─── Header ───────────────────────── */
@@ -546,9 +573,9 @@ body::before {
   top: 0;
   z-index: 100;
   padding: 16px 32px;
-  background: rgba(10,10,15,0.8);
+  background: rgba(10,10,15,0.95);
   backdrop-filter: blur(20px);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255,255,255,0.08);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -611,17 +638,17 @@ body::before {
   border-radius: var(--radius-xs);
   border: none;
   background: transparent;
-  color: var(--text-dim);
+  color: #8888a0;
   font: 500 13px 'Inter', sans-serif;
   cursor: pointer;
   transition: all 0.2s;
   position: relative;
 }
 
-.nav-btn:hover { color: var(--text); background: var(--bg-card); }
+.nav-btn:hover { color: #e8e8ed; background: rgba(255,255,255,0.06); }
 .nav-btn.active {
-  color: var(--text);
-  background: var(--bg-card);
+  color: #e8e8ed;
+  background: rgba(255,255,255,0.06);
 }
 .nav-btn.active::after {
   content: '';
@@ -678,9 +705,10 @@ body::before {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 24px;
-  transition: border-color 0.3s;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.3s, box-shadow 0.3s;
 }
-.card:hover { border-color: var(--border-hover); }
+.card:hover { border-color: var(--border-hover); box-shadow: var(--shadow-card-hover); }
 
 .card-header {
   display: flex;
@@ -719,7 +747,7 @@ body::before {
   padding: 12px 16px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: rgba(0,0,0,0.3);
+  background: rgba(255,255,255,0.5);
   color: var(--text);
   font: 400 14px 'Inter', sans-serif;
   outline: none;
@@ -771,10 +799,10 @@ body::before {
   height: 420px;
   overflow-y: auto;
   border-radius: var(--radius-sm);
-  background: rgba(0,0,0,0.2);
+  background: rgba(255,255,255,0.4);
   border: 1px solid var(--border);
   scrollbar-width: thin;
-  scrollbar-color: rgba(255,255,255,0.08) transparent;
+  scrollbar-color: rgba(0,0,0,0.1) transparent;
 }
 
 .feed-empty {
@@ -798,7 +826,7 @@ body::before {
 
 .feed-entry {
   padding: 10px 16px;
-  border-bottom: 1px solid rgba(255,255,255,0.03);
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -806,7 +834,7 @@ body::before {
   font-size: 13px;
 }
 
-.feed-entry:hover { background: rgba(255,255,255,0.02); }
+.feed-entry:hover { background: rgba(0,0,0,0.02); }
 
 .feed-time {
   font: 500 11px 'JetBrains Mono', monospace;
@@ -830,9 +858,9 @@ body::before {
 .type-explore { background: rgba(96,165,250,0.12); color: var(--blue); }
 .type-reel { background: rgba(188,24,136,0.12); color: #e879a0; }
 .type-search { background: rgba(52,211,153,0.12); color: var(--green); }
-.type-browse { background: rgba(255,255,255,0.06); color: var(--text-dim); }
+.type-browse { background: rgba(0,0,0,0.04); color: var(--text-dim); }
 .type-decoy { background: rgba(251,191,36,0.12); color: var(--yellow); }
-.type-info { background: rgba(255,255,255,0.04); color: var(--text-dim); }
+.type-info { background: rgba(0,0,0,0.04); color: var(--text-dim); }
 .type-done { background: rgba(52,211,153,0.15); color: var(--green); }
 .type-error { background: rgba(248,113,113,0.15); color: var(--red); }
 
@@ -858,7 +886,7 @@ body::before {
 }
 
 .risk-circle svg { transform: rotate(-90deg); }
-.risk-circle .track { fill: none; stroke: rgba(255,255,255,0.05); stroke-width: 8; }
+.risk-circle .track { fill: none; stroke: rgba(0,0,0,0.06); stroke-width: 8; }
 .risk-circle .bar {
   fill: none;
   stroke-width: 8;
@@ -930,10 +958,11 @@ body::before {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: var(--bg);
+  background: #1a1a2e;
   display: flex;
   align-items: center;
   justify-content: center;
+  color: #fff;
 }
 
 .persona-meta {
@@ -945,7 +974,7 @@ body::before {
 .meta-item {
   padding: 10px 12px;
   border-radius: var(--radius-xs);
-  background: rgba(0,0,0,0.2);
+  background: rgba(255,255,255,0.4);
   border: 1px solid var(--border);
 }
 
@@ -975,6 +1004,7 @@ body::before {
   border-radius: var(--radius-sm);
   background: var(--bg-card);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1000,9 +1030,7 @@ body::before {
 .stat-number {
   font: 700 24px 'Inter', sans-serif;
   letter-spacing: -0.02em;
-  background: linear-gradient(135deg, var(--text) 0%, var(--text-dim) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text);
 }
 
 .stat-label {
@@ -1023,7 +1051,7 @@ body::before {
   padding: 10px 14px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border);
-  background: rgba(0,0,0,0.3);
+  background: rgba(255,255,255,0.5);
   color: var(--text);
   font: 400 13px 'Inter', sans-serif;
   width: 200px;
@@ -1034,14 +1062,14 @@ body::before {
   height: 300px;
   overflow-y: auto;
   border-radius: var(--radius-sm);
-  background: rgba(0,0,0,0.2);
+  background: rgba(255,255,255,0.4);
   border: 1px solid var(--border);
   margin-bottom: 20px;
   padding: 12px;
   font: 400 12px 'JetBrains Mono', monospace;
   color: var(--text-dim);
   scrollbar-width: thin;
-  scrollbar-color: rgba(255,255,255,0.08) transparent;
+  scrollbar-color: rgba(0,0,0,0.1) transparent;
 }
 
 /* ─── Analysis View ────────────────── */
@@ -1057,10 +1085,11 @@ body::before {
   border-radius: var(--radius);
   background: var(--bg-card);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
   transition: all 0.3s;
 }
 
-.test-card:hover { border-color: var(--border-hover); transform: translateY(-2px); }
+.test-card:hover { border-color: var(--border-hover); transform: translateY(-2px); box-shadow: var(--shadow-card-hover); }
 
 .test-name {
   font: 600 14px 'Inter', sans-serif;
@@ -1077,7 +1106,7 @@ body::before {
 .test-bar-bg {
   height: 6px;
   border-radius: 3px;
-  background: rgba(255,255,255,0.05);
+  background: rgba(0,0,0,0.05);
   margin-bottom: 10px;
   overflow: hidden;
 }
@@ -1133,9 +1162,10 @@ body::before {
 
 .archetype-chip .count {
   font: 600 11px 'JetBrains Mono', monospace;
-  background: rgba(255,255,255,0.06);
+  background: rgba(0,0,0,0.05);
   padding: 2px 6px;
   border-radius: 4px;
+  color: var(--text);
 }
 
 .persona-grid {
@@ -1149,6 +1179,7 @@ body::before {
   border-radius: var(--radius-sm);
   background: var(--bg-card);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
   transition: all 0.2s;
   cursor: default;
 }
@@ -1156,6 +1187,7 @@ body::before {
 .persona-card:hover {
   border-color: var(--border-hover);
   background: var(--bg-card-hover);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .persona-card-name {
@@ -1208,7 +1240,7 @@ body::before {
 .persona-interests span {
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(255,255,255,0.04);
+  background: rgba(0,0,0,0.04);
   font-size: 10px;
 }
 
@@ -1231,10 +1263,10 @@ body::before {
 
 .review-table td {
   padding: 10px 14px;
-  border-bottom: 1px solid rgba(255,255,255,0.03);
+  border-bottom: 1px solid var(--border);
 }
 
-.review-table tr:hover td { background: rgba(255,255,255,0.02); }
+.review-table tr:hover td { background: rgba(0,0,0,0.02); }
 
 .flag-tag {
   font: 500 10px 'JetBrains Mono', monospace;
@@ -1392,6 +1424,18 @@ body::before {
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Live Analysis Results (shown after session completes) -->
+  <div id="live-analysis-section" style="display:none; margin-top:24px;">
+    <div class="section-header">Session Analysis</div>
+    <div class="section-sub">Detection test results from the live session</div>
+    <div class="session-stats" id="live-analysis-stats" style="margin-top:16px;"></div>
+    <div style="text-align:center; margin:20px 0;">
+      <div style="font: 800 48px 'Inter',sans-serif; color:var(--green);" id="live-overall-risk">--</div>
+      <div style="font:500 13px 'Inter',sans-serif; color:var(--text-dim);">Overall Detection Risk</div>
+    </div>
+    <div class="analysis-grid" id="live-test-grid" style="margin-top:16px;"></div>
   </div>
 </div>
 
@@ -1653,6 +1697,7 @@ es.addEventListener('real-done', () => {
   document.querySelector('.live-btn').classList.remove('running');
   clearInterval(liveTimer);
   addLiveEntry({ type: 'done', detail: 'Session complete. The engagement is buried in organic noise.' });
+  loadLiveAnalysis();
 });
 
 es.addEventListener('real-error', (e) => {
@@ -1756,6 +1801,46 @@ async function loadAnalysis() {
 
 function statCard(iconClass, icon, value, label) {
   return '<div class="stat-card"><div class="stat-icon ' + iconClass + '">' + icon + '</div><div><div class="stat-number">' + value + '</div><div class="stat-label">' + label + '</div></div></div>';
+}
+
+async function loadLiveAnalysis() {
+  var r = await fetch('/api/live-analysis');
+  var data = await r.json();
+  if (data.error) return;
+
+  var section = document.getElementById('live-analysis-section');
+  section.style.display = 'block';
+
+  var statsEl = document.getElementById('live-analysis-stats');
+  statsEl.innerHTML = statCard('orange', '&#9670;', data.summary.total, 'Total Actions') +
+    statCard('pink', '&#9829;', data.summary.realLikes, 'Target Likes') +
+    statCard('blue', '&#9731;', data.summary.decoyLikes, 'Decoy Likes') +
+    statCard('green', '&#128100;', data.summary.personas, 'Personas');
+
+  var pct = Math.round(data.overallRisk * 100);
+  var color = data.overallRisk > 0.6 ? 'var(--red)' : data.overallRisk > 0.3 ? 'var(--yellow)' : 'var(--green)';
+  var riskEl = document.getElementById('live-overall-risk');
+  riskEl.textContent = pct + '%';
+  riskEl.style.color = color;
+
+  var grid = document.getElementById('live-test-grid');
+  var html = '';
+  for (var i = 0; i < data.tests.length; i++) {
+    var t = data.tests[i];
+    var barColor = t.verdict === 'FLAGGED' ? 'var(--red)' : t.verdict === 'CAUTION' ? 'var(--yellow)' : 'var(--green)';
+    var vClass = t.verdict === 'FLAGGED' ? 'v-flagged' : t.verdict === 'CAUTION' ? 'v-caution' : 'v-pass';
+    html += '<div class="test-card">' +
+      '<div class="test-name">' + t.name + '</div>' +
+      '<div class="test-desc">' + t.description + '</div>' +
+      '<div class="test-bar-bg"><div class="test-bar-fill" style="width:' + Math.round(t.score*100) + '%; background:' + barColor + '"></div></div>' +
+      '<div class="test-footer">' +
+      '<span class="test-detail">' + t.detail + '</span>' +
+      '<span class="test-verdict ' + vClass + '">' + t.verdict + '</span>' +
+      '</div></div>';
+  }
+  grid.innerHTML = html;
+
+  section.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ─── Personas ─────────────────────────
