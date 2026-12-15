@@ -2,6 +2,7 @@ import express from "express";
 import { buildPersonas, PERSONA_COUNT } from "./personas.mjs";
 import { buildBatches, humanDelay, batchGapFast } from "./scheduler.mjs";
 import { buildSessionPlan } from "./decoy.mjs";
+import { launchChrome, runRealSession } from "./real-session.mjs";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -14,6 +15,8 @@ let activityFeed = [];
 let botRunning = false;
 let abortRun = false;
 let lastPersonas = null;
+let realSessionRunning = false;
+let realSessionLog = [];
 
 function ensureTag(tag) {
   if (!posts[tag]) {
@@ -64,6 +67,37 @@ app.post("/api/stop", (_req, res) => {
   if (!botRunning) return res.json({ status: "not_running" });
   abortRun = true;
   res.json({ status: "stopping" });
+});
+
+// ─── Real Instagram session ────────────────────────────────────
+app.post("/api/real-session", async (req, res) => {
+  const { targetUrl } = req.body;
+  if (!targetUrl) return res.status(400).json({ error: "targetUrl required" });
+  if (realSessionRunning) return res.status(409).json({ error: "Session already running" });
+
+  realSessionRunning = true;
+  realSessionLog = [];
+  broadcast("real-start", { targetUrl });
+  res.json({ status: "started" });
+
+  let browser;
+  try {
+    browser = await launchChrome(false);
+    await runRealSession(targetUrl, (entry) => {
+      realSessionLog.push(entry);
+      broadcast("real-event", entry);
+    });
+    broadcast("real-done", { total: realSessionLog.length });
+  } catch (e) {
+    broadcast("real-error", { message: e.message });
+  } finally {
+    if (browser) await browser.close();
+    realSessionRunning = false;
+  }
+});
+
+app.get("/api/real-log", (_req, res) => {
+  res.json(realSessionLog);
 });
 
 app.get("/api/activity", (_req, res) => {
@@ -672,6 +706,7 @@ function dashboardHTML() {
   <button class="tab active" onclick="switchTab('simulation')">Simulation</button>
   <button class="tab" onclick="switchTab('analysis')">Analysis</button>
   <button class="tab" onclick="switchTab('review')">Session Review</button>
+  <button class="tab" onclick="switchTab('real')" style="margin-left:auto; color:#f09433;">Live on Instagram</button>
 </div>
 
 <div class="tab-content active" id="tab-simulation">
@@ -696,6 +731,36 @@ function dashboardHTML() {
 <div class="tab-content" id="tab-review">
   <div id="reviewContent">
     <div class="empty-state"><h3>No session data yet</h3><p>Launch bots to see per-persona review and flagging.</p></div>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-real">
+  <div style="padding: 24px 32px; max-width: 800px;">
+    <div class="panel" style="margin-bottom: 20px;">
+      <div class="panel-header"><h2 style="color: #f09433;">Real Instagram Session</h2></div>
+      <div class="panel-body">
+        <p style="color: #888; font-size: 13px; margin-bottom: 16px; line-height: 1.6;">
+          One throwaway account. One target post. The bot opens a headed Chrome window, browses organically
+          (Explore, Reels, random likes), then slips your target like in the middle — buried in noise.
+          <br><br>
+          <span style="color: #dc2743; font-weight: 600;">First time?</span> Run
+          <code style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 4px; font-family: 'JetBrains Mono'; font-size: 12px;">node real-session.mjs login</code>
+          in your terminal to log into your throwaway account.
+        </p>
+        <div style="display: flex; gap: 12px; align-items: center;">
+          <input type="text" id="targetUrl" class="tag-input" style="flex: 1; width: auto;"
+                 placeholder="https://www.instagram.com/p/ABC123/">
+          <button class="btn btn-run" id="btnReal" onclick="startRealSession()">Run Session</button>
+        </div>
+        <div id="realStatus" class="status-text" style="margin-top: 10px;">Waiting for target URL</div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-header"><h2>Session Log</h2></div>
+      <div class="panel-body">
+        <div class="feed" id="realFeed" style="min-height: 200px;"></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -916,6 +981,62 @@ function dashboardHTML() {
 
     html += '</tbody></table></div>';
     document.getElementById('reviewContent').innerHTML = html;
+  }
+
+  // ─── Real session ───────────────────────
+  function startRealSession() {
+    const url = document.getElementById('targetUrl').value.trim();
+    if (!url) return;
+    document.getElementById('btnReal').disabled = true;
+    document.getElementById('realStatus').textContent = 'Launching Chrome...';
+    document.getElementById('realStatus').className = 'status-text active';
+    document.getElementById('realFeed').innerHTML = '';
+
+    fetch('/api/real-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetUrl: url })
+    });
+  }
+
+  es.addEventListener('real-start', (e) => {
+    const d = JSON.parse(e.data);
+    document.getElementById('realStatus').textContent = 'Session running — watch the Chrome window...';
+    addRealEntry('start', 'Session started for ' + d.targetUrl);
+  });
+
+  es.addEventListener('real-event', (e) => {
+    const d = JSON.parse(e.data);
+    addRealEntry(d.type, d.detail);
+  });
+
+  es.addEventListener('real-done', (e) => {
+    const d = JSON.parse(e.data);
+    document.getElementById('realStatus').textContent = 'Session complete — ' + d.total + ' actions';
+    document.getElementById('realStatus').className = 'status-text';
+    document.getElementById('btnReal').disabled = false;
+    addRealEntry('done', 'Session finished. ' + d.total + ' total actions.');
+  });
+
+  es.addEventListener('real-error', (e) => {
+    const d = JSON.parse(e.data);
+    document.getElementById('realStatus').textContent = 'Error: ' + d.message;
+    document.getElementById('realStatus').className = 'status-text';
+    document.getElementById('btnReal').disabled = false;
+    addRealEntry('error', d.message);
+  });
+
+  function addRealEntry(type, detail) {
+    const feed = document.getElementById('realFeed');
+    const time = new Date().toLocaleTimeString();
+    const colors = { target: '#f09433', decoy: '#444', reel: '#a855f7', browse: '#2ecc71',
+                     scroll: '#333', start: '#3897f0', done: '#2ecc71', error: '#dc2743' };
+    const color = colors[type] || '#888';
+    feed.innerHTML += '<div class="feed-entry">' +
+      '<span class="time">' + time + '</span>' +
+      '<span style="color:' + color + '; font-weight:600; min-width:70px;">' + type.toUpperCase() + '</span>' +
+      '<span style="color:#ccc;">' + detail + '</span></div>';
+    feed.scrollTop = feed.scrollHeight;
   }
 </script>
 
