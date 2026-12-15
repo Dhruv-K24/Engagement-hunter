@@ -5,7 +5,7 @@
 //   node real-session.mjs <post-url>       — run a session that likes the target
 //   Started from the dashboard via POST /api/real-session
 
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,11 +27,11 @@ const send = (method, params = {}) => new Promise((resolve, reject) => {
   ws.send(JSON.stringify({ id, method, params }));
 });
 
-async function waitFor(fn, what, ms = 20000) {
+async function waitFor(fn, what, ms = 40000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(300);
+    await sleep(500);
   }
   throw new Error(`Timed out waiting for ${what}`);
 }
@@ -196,19 +196,53 @@ export async function runRealSession(targetUrl, onEvent) {
 
 // --- Chrome launcher ---
 
+function killProfileChrome() {
+  // Find Chrome processes using our specific profile via WMIC
+  try {
+    const out = execSync('wmic process where "name=\'chrome.exe\'" get ProcessId,CommandLine /FORMAT:CSV', { encoding: "utf8" });
+    const profileNorm = PROFILE.replace(/\\/g, "/").toLowerCase();
+    for (const line of out.split("\n")) {
+      if (line.toLowerCase().replace(/\\/g, "/").includes(profileNorm)) {
+        const pid = line.trim().split(",").pop();
+        if (pid && /^\d+$/.test(pid)) {
+          try { execSync(`taskkill /F /PID ${pid}`, { stdio: "ignore" }); } catch {}
+        }
+      }
+    }
+  } catch {
+    // WMIC not available — just remove lock files and hope for the best
+  }
+}
+
 export async function launchChrome(headless = false) {
   const portFile = join(PROFILE, "DevToolsActivePort");
+
+  // Kill any leftover Chrome using our profile (e.g. from login step)
+  if (existsSync(join(PROFILE, "lockfile")) || existsSync(join(PROFILE, "SingletonLock"))) {
+    console.log("Closing leftover Chrome instance...");
+    killProfileChrome();
+    await sleep(2000);
+  }
+
   rmSync(portFile, { force: true });
+  // Clean up stale lock files
+  rmSync(join(PROFILE, "SingletonLock"), { force: true });
+  rmSync(join(PROFILE, "SingletonSocket"), { force: true });
+  rmSync(join(PROFILE, "SingletonCookie"), { force: true });
+
   const args = [
     `--user-data-dir=${PROFILE}`, "--no-first-run", "--no-default-browser-check",
     "--remote-debugging-port=0", "about:blank"
   ];
   if (headless) args.push("--headless=new");
+  console.log("Launching Chrome from:", CHROME);
   const chrome = spawn(CHROME, args, { stdio: "ignore" });
+  chrome.on("error", (err) => { console.error("Failed to launch Chrome:", err.message); });
 
+  // Wait for Chrome to write its debug port — can take a while on first launch
   const port = await waitFor(
     () => existsSync(portFile) && readFileSync(portFile, "utf8").split("\n")[0].trim(),
-    "Chrome to start");
+    "Chrome to start (make sure you closed the login window first)", 60000);
   const page = await waitFor(async () =>
     (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === "page"),
     "a Chrome tab");
