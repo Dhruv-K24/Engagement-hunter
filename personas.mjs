@@ -1,30 +1,184 @@
-// 50 bot personas — each has a behavioral archetype, unique preferences,
-// engagement patterns, and timing profiles. No two should cluster together
-// under Instagram's similarity detection.
+// 50 bot personas — each has a PERSONALITY (what they like) and a
+// BEHAVIORAL archetype (how they browse). No two should cluster together.
 
-const INTERESTS = [
-  "travel", "food", "fitness", "fashion", "tech", "art", "music", "nature",
-  "photography", "gaming", "pets", "diy", "beauty", "sports", "comedy",
-  "cars", "architecture", "books", "film", "streetwear", "yoga", "coffee",
-  "sneakers", "tattoos", "surfing", "cooking", "hiking", "dance", "gardening",
-  "science", "history", "anime", "vintage", "camping", "cycling",
+// ─── Personality Types ──────────────────────────────────────────
+// Each persona gets assigned a personality that defines coherent interests.
+// Real humans don't have random interest combos — an anime fan also likes
+// manga and gaming, a gym bro also follows car pages, etc.
+
+const PERSONALITIES = [
+  {
+    id: "anime_weeb",
+    weight: 0.08,
+    core: ["anime", "manga"],
+    extras: ["cosplay", "gaming", "japanese_food", "figurines", "fanart", "memes"],
+    searchTerms: [
+      "anime", "manga", "onepiece", "naruto", "jujutsukaisen", "cosplay",
+      "otaku", "animeart", "waifu", "mangapanel", "animeedit", "demonslayer",
+      "attackontitan", "dragonball", "myheroacademia", "animememes",
+      "tokyoghoul", "bleach", "chainsaw_man", "spy_x_family",
+    ],
+  },
+  {
+    id: "gym_bro",
+    weight: 0.1,
+    core: ["fitness", "gym"],
+    extras: ["supplements", "cars", "sports", "sneakers", "protein"],
+    searchTerms: [
+      "gym", "workout", "gains", "fitnessmotivation", "legday", "preworkout",
+      "bulking", "deadlift", "benchpress", "gymlife", "fitfam", "bodybuilding",
+      "chestday", "armday", "shredded", "natty", "gymrat", "powerlifting",
+    ],
+  },
+  {
+    id: "fashionista",
+    weight: 0.08,
+    core: ["fashion", "beauty"],
+    extras: ["skincare", "travel", "brunch", "photography", "nails"],
+    searchTerms: [
+      "ootd", "fashion", "style", "outfitinspo", "streetstyle", "fashionista",
+      "grwm", "skincare", "makeup", "beautytips", "haul", "zara", "shein",
+      "thrifted", "aestheticoutfit", "coquette", "cleangirlmakeup",
+    ],
+  },
+  {
+    id: "tech_nerd",
+    weight: 0.07,
+    core: ["tech", "gadgets"],
+    extras: ["coding", "startups", "coffee", "science", "ai"],
+    searchTerms: [
+      "tech", "coding", "programmer", "developer", "javascript", "python",
+      "ai", "machinelearning", "gadgets", "setup", "desksetup", "webdev",
+      "startup", "producthunt", "techreview", "iphone", "android",
+    ],
+  },
+  {
+    id: "sports_fan",
+    weight: 0.1,
+    core: ["football", "sports"],
+    extras: ["fifa", "basketball", "cricket", "f1", "betting"],
+    searchTerms: [
+      "football", "soccer", "fifa", "premierleague", "nba", "basketball",
+      "messi", "ronaldo", "championsleague", "cricket", "ipl", "f1",
+      "ufc", "boxing", "sportsnews", "golazo", "haaland", "mbappe",
+    ],
+  },
+  {
+    id: "thirst_follow",
+    weight: 0.08,
+    core: ["models", "lifestyle"],
+    extras: ["beach", "luxury", "nightlife", "fitness_girls", "travel"],
+    searchTerms: [
+      "model", "fitnessmodel", "bikini", "beach", "baddie", "hotgirl",
+      "explorepage", "viral", "reelsinstagram", "influencer", "lifestyle",
+      "luxurylife", "nightlife", "poolparty", "summerbody", "glowup",
+    ],
+  },
+  {
+    id: "meme_lord",
+    weight: 0.1,
+    core: ["memes", "comedy"],
+    extras: ["gaming", "anime", "pop_culture", "tiktok", "shitposting"],
+    searchTerms: [
+      "memes", "dankmemes", "funny", "relatable", "memesdaily", "humor",
+      "shitpost", "cursedimages", "brainrot", "comedy", "fyp", "viral",
+      "genzmemes", "offensivememes", "sarcasm", "deadmemes", "memeaccount",
+    ],
+  },
+  {
+    id: "car_guy",
+    weight: 0.06,
+    core: ["cars", "racing"],
+    extras: ["motorcycles", "watches", "tech", "luxury", "drifting"],
+    searchTerms: [
+      "cars", "supercars", "jdm", "bmw", "mercedes", "porsche", "ferrari",
+      "carporn", "carculture", "drift", "turbo", "exhaust", "carmeet",
+      "gtr", "supra", "mustang", "hellcat", "modified", "carsofinstagram",
+    ],
+  },
+  {
+    id: "foodie",
+    weight: 0.07,
+    core: ["food", "cooking"],
+    extras: ["coffee", "baking", "restaurants", "wine", "travel"],
+    searchTerms: [
+      "food", "foodie", "instafood", "homemade", "recipe", "cooking",
+      "baking", "streetfood", "foodporn", "yummy", "brunch", "coffeelover",
+      "pasta", "sushi", "ramen", "dessert", "cheflife", "mukbang",
+    ],
+  },
+  {
+    id: "creative",
+    weight: 0.06,
+    core: ["art", "photography"],
+    extras: ["design", "music", "film", "architecture", "tattoos"],
+    searchTerms: [
+      "art", "artwork", "photography", "digitalart", "illustration",
+      "artistsoninstagram", "procreate", "streetphotography", "filmmaking",
+      "cinematography", "design", "graphicdesign", "tattooart", "photooftheday",
+    ],
+  },
+  {
+    id: "music_head",
+    weight: 0.06,
+    core: ["music", "hiphop"],
+    extras: ["concerts", "vinyl", "streetwear", "sneakers", "festivals"],
+    searchTerms: [
+      "hiphop", "rap", "music", "newmusic", "beats", "producer", "spotify",
+      "drake", "kendricklamar", "travisscott", "concerts", "livemusic",
+      "vinyl", "dj", "trap", "rnb", "underground", "freestylerap",
+    ],
+  },
+  {
+    id: "traveler",
+    weight: 0.06,
+    core: ["travel", "nature"],
+    extras: ["photography", "hiking", "camping", "surfing", "adventure"],
+    searchTerms: [
+      "travel", "wanderlust", "travelgram", "backpacking", "explore",
+      "nature", "mountains", "beach", "roadtrip", "adventure", "sunset",
+      "bali", "japan", "europe", "solotravel", "vanlife", "digitalnomad",
+    ],
+  },
+  {
+    id: "pet_parent",
+    weight: 0.04,
+    core: ["pets", "dogs"],
+    extras: ["cats", "cute_animals", "nature", "rescue", "diy"],
+    searchTerms: [
+      "dogsofinstagram", "puppy", "doggo", "catsofinstagram", "kitten",
+      "petsofinstagram", "goldenretriever", "frenchbulldog", "adoptdontshop",
+      "cuteanimals", "rescuedog", "petlife", "dogmom", "catmom",
+    ],
+  },
+  {
+    id: "student_life",
+    weight: 0.04,
+    core: ["memes", "coffee"],
+    extras: ["books", "study", "campus", "netflix", "budget_food"],
+    searchTerms: [
+      "studygram", "college", "university", "studymotivation", "coffeelover",
+      "studentlife", "finals", "procrastination", "dormroom", "campuslife",
+      "studywithme", "bookstagram", "netflix", "relatable", "broke",
+    ],
+  },
 ];
 
-// Behavioral archetypes — each persona is assigned one, but values are
-// jittered so even same-archetype personas differ.
+// ─── Behavioral Archetypes ──────────────────────────────────────
+// HOW the persona browses (separate from WHAT they like)
 const ARCHETYPES = [
   {
     id: "casual_scroller",
     weight: 0.25,
-    sessionLen: [60, 180],       // seconds of active browsing
+    sessionLen: [60, 180],
     scrollSpeed: "fast",
-    engagementRate: [0.05, 0.15], // likes 5-15% of content seen
-    dwellTime: [800, 2500],      // ms on each post
+    engagementRate: [0.05, 0.15],
+    dwellTime: [800, 2500],
     reelWatch: [0, 2],
     decoyLikes: [0, 2],
     exploreScrolls: [2, 6],
     profileVisits: [0, 1],
-    searchChance: 0.1,           // rarely searches
+    searchChance: 0.1,
   },
   {
     id: "engaged_enthusiast",
@@ -45,7 +199,7 @@ const ARCHETYPES = [
     sessionLen: [180, 400],
     scrollSpeed: "medium",
     engagementRate: [0.1, 0.25],
-    dwellTime: [3000, 10000],     // watches reels longer
+    dwellTime: [3000, 10000],
     reelWatch: [5, 15],
     decoyLikes: [1, 4],
     exploreScrolls: [0, 2],
@@ -57,12 +211,12 @@ const ARCHETYPES = [
     weight: 0.15,
     sessionLen: [120, 300],
     scrollSpeed: "slow",
-    engagementRate: [0.02, 0.08], // barely likes anything
+    engagementRate: [0.02, 0.08],
     dwellTime: [1500, 4000],
     reelWatch: [1, 4],
     decoyLikes: [0, 1],
     exploreScrolls: [3, 8],
-    profileVisits: [2, 5],        // browses profiles a lot
+    profileVisits: [2, 5],
     searchChance: 0.4,
   },
   {
@@ -93,7 +247,6 @@ const ARCHETYPES = [
   },
 ];
 
-// Time-of-day profiles — when each persona is naturally "online"
 const TIME_PROFILES = [
   { id: "early_bird",    hours: [5,6,7,8,9,10,11,12],     weight: 0.15 },
   { id: "work_break",    hours: [8,9,12,13,17,18,19],     weight: 0.2  },
@@ -111,32 +264,40 @@ function buildPersonas() {
   for (let i = 0; i < PERSONA_COUNT; i++) {
     const seed = hashSeed(i);
 
-    // Assign archetype — weighted random but deterministic
-    const archetype = pickWeighted(ARCHETYPES, seed(0));
-    const timeProfile = pickWeighted(TIME_PROFILES, seed(1));
+    // Pick personality type (WHAT they like)
+    const personality = pickWeighted(PERSONALITIES, seed(0));
+    // Pick behavioral archetype (HOW they browse)
+    const archetype = pickWeighted(ARCHETYPES, seed(1));
+    const timeProfile = pickWeighted(TIME_PROFILES, seed(2));
 
-    // Interest selection — 2-4 primary, 2-5 decoy, all unique per persona
-    const nPrimary = 2 + Math.floor(seed(2) * 3);
-    const nDecoy = 2 + Math.floor(seed(3) * 4);
-    const primary = pickN(INTERESTS, nPrimary, i * 3 + Math.floor(seed(4) * 10));
-    const decoyPool = INTERESTS.filter(t => !primary.includes(t));
-    const decoys = pickN(decoyPool, nDecoy, i * 7 + Math.floor(seed(5) * 10));
+    // Build interests from personality — core interests always included,
+    // plus 1-2 random extras so same-personality personas still differ
+    const nExtras = 1 + Math.floor(seed(3) * 2);
+    const extras = pickN(personality.extras, nExtras, i * 7 + Math.floor(seed(4) * 10));
+    const primary = [...personality.core, ...extras];
 
-    // Search terms — derived from interests but with natural variations
-    const searchTerms = primary.map(t => searchVariation(t, seed(6 + primary.indexOf(t))));
+    // Decoy interests — from OTHER personalities to look diverse
+    const otherPersonalities = PERSONALITIES.filter(p => p.id !== personality.id);
+    const decoySource = otherPersonalities[Math.floor(seed(5) * otherPersonalities.length)];
+    const decoys = pickN(decoySource.core, 1, i * 3).concat(
+      pickN(decoySource.extras, 1, i * 5 + 3)
+    );
 
-    // Jitter all archetype values so same-archetype personas still differ
+    // Search terms — personality-specific, each persona gets a subset
+    // so they don't all search the same things
+    const nSearchTerms = 3 + Math.floor(seed(6) * 4); // 3-6 search terms
+    const searchTerms = pickN(personality.searchTerms, nSearchTerms, i * 11 + Math.floor(seed(7) * 10));
+
+    // Jitter archetype values
     const jit = (range) => range[0] + seed(10 + range[0]) * (range[1] - range[0]);
 
-    // Engagement profile — unique per persona
     const engagement = {
       likesPerSession: Math.round(3 + seed(20) * 8),
       decoyRatio: 0.2 + seed(21) * 0.4,
       engagementRate: jit(archetype.engagementRate),
-      skipTargetChance: seed(22) * 0.1, // 0-10% chance to NOT like target (realistic)
+      skipTargetChance: seed(22) * 0.1,
     };
 
-    // Session behavior — unique timing and patterns
     const session = {
       scrollSpeed: archetype.scrollSpeed,
       dwellTime: { min: Math.round(jit(archetype.dwellTime) * 0.8), max: Math.round(jit(archetype.dwellTime) * 1.3) },
@@ -146,17 +307,15 @@ function buildPersonas() {
       exploreScrolls: { min: archetype.exploreScrolls[0], max: Math.round(jit(archetype.exploreScrolls)) },
       profileVisits: { min: archetype.profileVisits[0], max: Math.round(jit(archetype.profileVisits)) },
       searchChance: archetype.searchChance * (0.7 + seed(30) * 0.6),
-      actionOrder: generateActionOrder(seed(31)), // randomized phase order
+      actionOrder: generateActionOrder(seed(31)),
     };
 
-    // Passive browsing config
     const passive = {
       reelsPerSession: session.reelWatch.max || 2,
       browseChance: 0.3 + seed(40) * 0.4,
       exploreScrolls: session.exploreScrolls.max || 2,
     };
 
-    // Simulated account metadata
     const account = {
       accountAge: 30 + Math.floor(seed(50) * 1800),
       followerCount: 50 + Math.floor(seed(51) * 5000),
@@ -167,6 +326,7 @@ function buildPersonas() {
     personas.push({
       id: `persona_${String(i).padStart(2, "0")}`,
       name: generateName(i),
+      personality: personality.id,
       archetype: archetype.id,
       timeProfile: timeProfile.id,
       activeHours: timeProfile.hours,
@@ -181,6 +341,8 @@ function buildPersonas() {
   return personas;
 }
 
+// ─── Helpers ────────────────────────────────────────────────────
+
 function pickWeighted(items, rand) {
   const total = items.reduce((s, i) => s + i.weight, 0);
   let r = rand * total;
@@ -191,59 +353,16 @@ function pickWeighted(items, rand) {
   return items[items.length - 1];
 }
 
-function searchVariation(interest, rand) {
-  const variations = {
-    travel: ["travel", "wanderlust", "travelgram", "explore", "vacation"],
-    food: ["food", "foodie", "yummy", "instafood", "foodporn"],
-    fitness: ["fitness", "gym", "workout", "fitlife", "gains"],
-    fashion: ["fashion", "ootd", "style", "fashionista", "streetstyle"],
-    tech: ["tech", "technology", "gadgets", "innovation", "coding"],
-    art: ["art", "artwork", "artistsoninstagram", "creative", "illustration"],
-    music: ["music", "musician", "newmusic", "beats", "livemusic"],
-    nature: ["nature", "outdoors", "naturephotography", "wild", "earth"],
-    photography: ["photography", "photo", "photooftheday", "camera", "shotoniphone"],
-    gaming: ["gaming", "gamer", "videogames", "twitch", "esports"],
-    pets: ["pets", "dogsofinstagram", "catsofinstagram", "puppy", "cute"],
-    diy: ["diy", "handmade", "crafts", "maker", "doityourself"],
-    beauty: ["beauty", "makeup", "skincare", "glam", "beautytips"],
-    sports: ["sports", "athlete", "basketball", "soccer", "nba"],
-    comedy: ["comedy", "funny", "memes", "lol", "humor"],
-    cars: ["cars", "carporn", "supercar", "automotive", "carsofinstagram"],
-    architecture: ["architecture", "design", "building", "interiordesign", "archi"],
-    books: ["books", "bookstagram", "reading", "booklover", "literature"],
-    film: ["film", "cinema", "movies", "filmmaker", "director"],
-    streetwear: ["streetwear", "hypebeast", "supreme", "kicks", "drip"],
-    yoga: ["yoga", "meditation", "wellness", "mindfulness", "namaste"],
-    coffee: ["coffee", "coffeelover", "barista", "latte", "coffeeshop"],
-    sneakers: ["sneakers", "kicks", "sneakerhead", "jordan", "nike"],
-    tattoos: ["tattoos", "tattoo", "inked", "tattooart", "bodyart"],
-    surfing: ["surfing", "surf", "waves", "ocean", "surfer"],
-    cooking: ["cooking", "homemade", "recipe", "chef", "kitchen"],
-    hiking: ["hiking", "trails", "mountains", "backpacking", "adventure"],
-    dance: ["dance", "dancer", "choreography", "hiphop", "ballet"],
-    gardening: ["gardening", "plants", "garden", "plantlife", "greenthumb"],
-    science: ["science", "stem", "physics", "space", "research"],
-    history: ["history", "historical", "ancient", "museum", "heritage"],
-    anime: ["anime", "manga", "otaku", "cosplay", "animeart"],
-    vintage: ["vintage", "retro", "thrift", "antique", "oldschool"],
-    camping: ["camping", "camplife", "outdoors", "tent", "wilderness"],
-    cycling: ["cycling", "bike", "cyclist", "roadbike", "mtb"],
-  };
-  const opts = variations[interest] || [interest];
-  return opts[Math.floor(rand * opts.length)];
-}
-
 function generateActionOrder(rand) {
-  // Different personas have different session structures
   const orders = [
-    ["explore", "reels", "target", "decoy", "explore"],            // warm up → target → cool down
-    ["reels", "explore", "decoy", "target", "reels"],              // reel-heavy
-    ["explore", "profile", "decoy", "explore", "target", "reels"], // profile browser
-    ["reels", "target", "decoy", "explore"],                       // quick session
-    ["explore", "decoy", "reels", "target", "profile", "explore"], // long mixed
-    ["explore", "explore", "target", "reels", "reels"],            // scroll-heavy
-    ["profile", "reels", "decoy", "target", "explore"],            // stalker type
-    ["reels", "reels", "reels", "target", "explore"],              // pure reel addict
+    ["explore", "reels", "target", "decoy", "explore"],
+    ["reels", "explore", "decoy", "target", "reels"],
+    ["explore", "profile", "decoy", "explore", "target", "reels"],
+    ["reels", "target", "decoy", "explore"],
+    ["explore", "decoy", "reels", "target", "profile", "explore"],
+    ["explore", "explore", "target", "reels", "reels"],
+    ["profile", "reels", "decoy", "target", "explore"],
+    ["reels", "reels", "reels", "target", "explore"],
   ];
   return orders[Math.floor(rand * orders.length)];
 }
@@ -280,4 +399,7 @@ function hashSeed(i) {
   };
 }
 
-export { buildPersonas, INTERESTS, PERSONA_COUNT, ARCHETYPES, TIME_PROFILES };
+// Flatten all interests for backward compat
+const INTERESTS = [...new Set(PERSONALITIES.flatMap(p => [...p.core, ...p.extras]))];
+
+export { buildPersonas, INTERESTS, PERSONA_COUNT, ARCHETYPES, TIME_PROFILES, PERSONALITIES };

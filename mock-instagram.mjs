@@ -1,5 +1,5 @@
 import express from "express";
-import { buildPersonas, PERSONA_COUNT, ARCHETYPES, TIME_PROFILES } from "./personas.mjs";
+import { buildPersonas, PERSONA_COUNT, ARCHETYPES, TIME_PROFILES, PERSONALITIES } from "./personas.mjs";
 import { buildBatches, humanDelay, batchGapFast } from "./scheduler.mjs";
 import { buildSessionPlan } from "./decoy.mjs";
 import { launchChrome, runRealSession } from "./real-session.mjs";
@@ -120,9 +120,11 @@ app.get("/api/personas", (_req, res) => {
   res.json(personas.map(p => ({
     id: p.id,
     name: p.name,
+    personality: p.personality,
     archetype: p.archetype,
     timeProfile: p.timeProfile,
     interests: p.interests.primary,
+    searchTerms: p.interests.searchTerms,
     engagementRate: p.engagement.engagementRate,
     skipTargetChance: p.engagement.skipTargetChance,
     sessionLength: p.session.sessionLength,
@@ -483,18 +485,23 @@ function dashboardHTML() {
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg: #0a0a0f;
-  --bg-card: rgba(255,255,255,0.03);
-  --bg-card-hover: rgba(255,255,255,0.06);
-  --bg-glass: rgba(255,255,255,0.04);
-  --border: rgba(255,255,255,0.06);
-  --border-hover: rgba(255,255,255,0.12);
-  --text: #e8e8ed;
-  --text-dim: #6b6b80;
-  --text-muted: #44445a;
-  --accent: #f09433;
-  --accent-pink: #dc2743;
-  --accent-purple: #bc1888;
+  --bg: #080810;
+  --bg-card: rgba(255,255,255,0.04);
+  --bg-card-hover: rgba(255,255,255,0.07);
+  --bg-glass: rgba(255,255,255,0.05);
+  --border: rgba(255,255,255,0.07);
+  --border-hover: rgba(255,255,255,0.15);
+  --text: #f0f0f5;
+  --text-dim: #8888a0;
+  --text-muted: #55556a;
+  --ig-orange: #f09433;
+  --ig-red: #e6683c;
+  --ig-pink: #dc2743;
+  --ig-magenta: #cc2366;
+  --ig-purple: #bc1888;
+  --accent: var(--ig-orange);
+  --accent-pink: var(--ig-pink);
+  --accent-purple: var(--ig-purple);
   --green: #34d399;
   --yellow: #fbbf24;
   --red: #f87171;
@@ -502,6 +509,7 @@ function dashboardHTML() {
   --radius: 16px;
   --radius-sm: 10px;
   --radius-xs: 6px;
+  --ig-gradient: linear-gradient(135deg, var(--ig-orange), var(--ig-red), var(--ig-pink), var(--ig-magenta), var(--ig-purple));
 }
 
 body {
@@ -517,11 +525,19 @@ body::before {
   position: fixed;
   inset: 0;
   background:
-    radial-gradient(ellipse 600px 400px at 20% 10%, rgba(240,148,51,0.06), transparent),
-    radial-gradient(ellipse 500px 500px at 80% 80%, rgba(188,24,136,0.04), transparent),
-    radial-gradient(ellipse 400px 300px at 50% 50%, rgba(96,165,250,0.03), transparent);
+    radial-gradient(ellipse 700px 500px at 15% 5%, rgba(240,148,51,0.1), transparent),
+    radial-gradient(ellipse 600px 600px at 85% 15%, rgba(188,24,136,0.08), transparent),
+    radial-gradient(ellipse 500px 400px at 50% 90%, rgba(220,39,67,0.06), transparent),
+    radial-gradient(ellipse 300px 300px at 70% 50%, rgba(96,165,250,0.04), transparent);
   pointer-events: none;
   z-index: 0;
+  animation: ambientShift 20s ease-in-out infinite alternate;
+}
+
+@keyframes ambientShift {
+  0% { opacity: 1; }
+  50% { opacity: 0.7; }
+  100% { opacity: 1; }
 }
 
 /* ─── Header ───────────────────────── */
@@ -544,9 +560,9 @@ body::before {
   bottom: -1px;
   left: 0;
   right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-pink), var(--accent-purple), transparent);
-  opacity: 0.4;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, var(--ig-orange) 20%, var(--ig-red) 35%, var(--ig-pink) 50%, var(--ig-magenta) 65%, var(--ig-purple) 80%, transparent 100%);
+  opacity: 0.6;
 }
 
 .logo {
@@ -570,9 +586,17 @@ body::before {
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  background: linear-gradient(135deg, #fff 0%, #a0a0b0 100%);
+  background: linear-gradient(135deg, var(--ig-orange), var(--ig-pink), var(--ig-purple), var(--ig-orange));
+  background-size: 300% 100%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+  animation: shimmer 4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
 }
 
 .header-nav {
@@ -603,12 +627,11 @@ body::before {
   content: '';
   position: absolute;
   bottom: -1px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 20px;
+  left: 20%;
+  right: 20%;
   height: 2px;
   border-radius: 1px;
-  background: var(--accent);
+  background: var(--ig-gradient);
 }
 
 .nav-btn.live-btn {
@@ -719,11 +742,22 @@ body::before {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-pink));
+  background: var(--ig-gradient);
   color: #fff;
+  position: relative;
+  overflow: hidden;
 }
-.btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
-.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255,255,255,0.15), transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 20px rgba(240,148,51,0.3); }
+.btn-primary:hover::before { opacity: 1; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
 
 .btn-secondary {
   background: var(--bg-card);
@@ -880,15 +914,26 @@ body::before {
 }
 
 .persona-avatar {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--accent), var(--accent-purple));
+  background: var(--ig-gradient);
   display: flex;
   align-items: center;
   justify-content: center;
   font: 600 13px 'Inter', sans-serif;
   color: #fff;
+  padding: 2px;
+}
+
+.persona-avatar-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .persona-meta {
@@ -946,15 +991,18 @@ body::before {
   flex-shrink: 0;
 }
 
-.stat-icon.orange { background: rgba(240,148,51,0.12); }
-.stat-icon.pink { background: rgba(220,39,67,0.12); }
-.stat-icon.blue { background: rgba(96,165,250,0.12); }
-.stat-icon.green { background: rgba(52,211,153,0.12); }
-.stat-icon.purple { background: rgba(188,24,136,0.12); }
+.stat-icon.orange { background: rgba(240,148,51,0.15); color: var(--ig-orange); }
+.stat-icon.pink { background: rgba(220,39,67,0.15); color: var(--ig-pink); }
+.stat-icon.blue { background: rgba(96,165,250,0.15); color: var(--blue); }
+.stat-icon.green { background: rgba(52,211,153,0.15); color: var(--green); }
+.stat-icon.purple { background: rgba(188,24,136,0.15); color: var(--ig-purple); }
 
 .stat-number {
-  font: 700 22px 'Inter', sans-serif;
+  font: 700 24px 'Inter', sans-serif;
   letter-spacing: -0.02em;
+  background: linear-gradient(135deg, var(--text) 0%, var(--text-dim) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .stat-label {
@@ -1118,9 +1166,32 @@ body::before {
   gap: 6px;
 }
 
+.persona-card-personality {
+  font: 600 10px 'JetBrains Mono', monospace;
+  padding: 2px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.p-anime_weeb { background: rgba(220,39,67,0.15); color: #ff6b9d; }
+.p-gym_bro { background: rgba(52,211,153,0.15); color: var(--green); }
+.p-fashionista { background: rgba(188,24,136,0.15); color: #e879a0; }
+.p-tech_nerd { background: rgba(96,165,250,0.15); color: var(--blue); }
+.p-sports_fan { background: rgba(251,191,36,0.15); color: var(--yellow); }
+.p-thirst_follow { background: rgba(240,148,51,0.15); color: var(--ig-orange); }
+.p-meme_lord { background: rgba(168,85,247,0.15); color: #c084fc; }
+.p-car_guy { background: rgba(248,113,113,0.15); color: var(--red); }
+.p-foodie { background: rgba(251,146,60,0.15); color: #fb923c; }
+.p-creative { background: rgba(192,132,252,0.15); color: #c084fc; }
+.p-music_head { background: rgba(34,211,238,0.15); color: #22d3ee; }
+.p-traveler { background: rgba(52,211,153,0.15); color: #6ee7b7; }
+.p-pet_parent { background: rgba(251,191,36,0.15); color: #fcd34d; }
+.p-student_life { background: rgba(148,163,184,0.15); color: #94a3b8; }
+
 .persona-card-arch {
   font: 500 10px 'JetBrains Mono', monospace;
-  color: var(--accent);
+  color: var(--text-dim);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1386,7 +1457,7 @@ body::before {
 <!-- ═══ PERSONAS VIEW ═══ -->
 <div id="view-personas" class="view">
   <div class="section-header">Persona Fleet</div>
-  <div class="section-sub">${PERSONA_COUNT} behavioral templates across 6 archetypes</div>
+  <div class="section-sub">${PERSONA_COUNT} unique personas with ${PERSONALITIES.length} personality types and 6 browsing behaviors</div>
 
   <div class="archetype-bar" id="archetype-bar"></div>
   <div class="persona-grid" id="persona-grid"></div>
@@ -1692,22 +1763,28 @@ async function loadPersonas() {
   const r = await fetch('/api/personas');
   const personas = await r.json();
 
-  // Archetype chips
-  const archetypes = {};
-  personas.forEach(p => { archetypes[p.archetype] = (archetypes[p.archetype] || 0) + 1; });
-  const bar = document.getElementById('archetype-bar');
-  bar.innerHTML = Object.entries(archetypes).map(([a, c]) =>
-    '<div class="archetype-chip"><span>' + a.replace(/_/g, ' ') + '</span><span class="count">' + c + '</span></div>'
-  ).join('');
+  // Personality type chips
+  var personalities = {};
+  personas.forEach(function(p) { personalities[p.personality] = (personalities[p.personality] || 0) + 1; });
+  var bar = document.getElementById('archetype-bar');
+  bar.innerHTML = Object.entries(personalities).map(function(entry) {
+    var a = entry[0], c = entry[1];
+    return '<div class="archetype-chip"><span class="persona-card-personality p-' + a + '">' + a.replace(/_/g, ' ') + '</span><span class="count">' + c + '</span></div>';
+  }).join('');
 
   // Persona cards
-  const grid = document.getElementById('persona-grid');
+  var grid = document.getElementById('persona-grid');
   grid.innerHTML = personas.map(function(p) {
     return '<div class="persona-card">' +
-      '<div class="persona-card-name">' + p.name + ' <span class="persona-card-arch">' + p.archetype + '</span></div>' +
+      '<div class="persona-card-name">' + p.name + '</div>' +
+      '<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">' +
+      '<span class="persona-card-personality p-' + p.personality + '">' + p.personality.replace(/_/g, ' ') + '</span>' +
+      '<span class="persona-card-arch">' + p.archetype + '</span>' +
+      '</div>' +
       '<div style="font: 400 11px JetBrains Mono, monospace; color:var(--text-dim);">' +
       p.timeProfile + ' &middot; engage ' + Math.round(p.engagementRate * 100) + '% &middot; skip ' + Math.round(p.skipTargetChance * 100) + '%</div>' +
       '<div class="persona-interests">' + p.interests.map(function(i) { return '<span>' + i + '</span>'; }).join('') + '</div>' +
+      (p.searchTerms ? '<div class="persona-interests" style="margin-top:4px">' + p.searchTerms.slice(0, 4).map(function(t) { return '<span style="color:var(--ig-orange); background:rgba(240,148,51,0.08)">#' + t + '</span>'; }).join('') + '</div>' : '') +
       '</div>';
   }).join('');
 }
