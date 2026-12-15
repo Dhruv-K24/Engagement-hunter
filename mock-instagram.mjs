@@ -1,5 +1,5 @@
 import express from "express";
-import { buildPersonas, PERSONA_COUNT } from "./personas.mjs";
+import { buildPersonas, PERSONA_COUNT, ARCHETYPES, TIME_PROFILES } from "./personas.mjs";
 import { buildBatches, humanDelay, batchGapFast } from "./scheduler.mjs";
 import { buildSessionPlan } from "./decoy.mjs";
 import { launchChrome, runRealSession } from "./real-session.mjs";
@@ -113,6 +113,20 @@ app.get("/api/analysis", (_req, res) => {
     return res.json({ error: "No data yet" });
   }
   res.json(runAnalysis(lastPersonas, activityFeed));
+});
+
+app.get("/api/personas", (_req, res) => {
+  const personas = buildPersonas();
+  res.json(personas.map(p => ({
+    id: p.id,
+    name: p.name,
+    archetype: p.archetype,
+    timeProfile: p.timeProfile,
+    interests: p.interests.primary,
+    engagementRate: p.engagement.engagementRate,
+    skipTargetChance: p.engagement.skipTargetChance,
+    sessionLength: p.session.sessionLength,
+  })));
 });
 
 // ─── Dashboard ──────────────────────────────────────────────────
@@ -234,7 +248,6 @@ function runAnalysis(personas, feed) {
   const personaMap = new Map(personas.map((p) => [p.id, p]));
   const personaIds = [...new Set(feed.map((a) => a.persona))];
 
-  // Per-persona stats
   const perPersona = {};
   for (const id of personaIds) {
     const mine = feed.filter((a) => a.persona === id);
@@ -265,12 +278,11 @@ function runAnalysis(personas, feed) {
     const avg = gaps.length > 0 ? gaps.reduce((s, g) => s + g, 0) / gaps.length : 0;
     const std = gaps.length > 1 ? Math.sqrt(gaps.reduce((s, g) => s + (g - avg) ** 2, 0) / gaps.length) : 0;
     const cv = avg > 0 ? std / avg : 0;
-    // Low CV means very uniform timing = suspicious. High CV = organic variation.
     const score = Math.max(0, Math.min(1, 1 - cv));
     tests.push({
       id: "timing_burst",
       name: "Timing Burst Detection",
-      description: "Checks if likes on target arrived in suspicious bursts with uniform spacing. Real engagement is spread randomly; bots cluster.",
+      description: "Checks if likes on target arrived in suspicious bursts with uniform spacing.",
       score,
       verdict: score > 0.6 ? "FLAGGED" : score > 0.3 ? "CAUTION" : "PASS",
       detail: `Avg gap: ${(avg / 1000).toFixed(1)}s, StdDev: ${(std / 1000).toFixed(1)}s, CV: ${cv.toFixed(2)}`,
@@ -298,7 +310,7 @@ function runAnalysis(personas, feed) {
     tests.push({
       id: "interest_clustering",
       name: "Interest Similarity Clustering",
-      description: "Measures Jaccard similarity between likers' interest profiles. Bot farms share interest patterns; real users are diverse.",
+      description: "Measures Jaccard similarity between likers' interest profiles.",
       score: avgSim,
       verdict: avgSim > 0.4 ? "FLAGGED" : avgSim > 0.2 ? "CAUTION" : "PASS",
       detail: `Avg pairwise Jaccard: ${(avgSim * 100).toFixed(1)}% across ${pairs} pairs`,
@@ -308,12 +320,11 @@ function runAnalysis(personas, feed) {
   // Test 3: Activity Diversity Index
   {
     const passiveRatio = feed.length > 0 ? passiveActions.length / feed.length : 0;
-    // Real users have ~60-80% passive actions. Bots that only like score low.
     const score = Math.max(0, Math.min(1, 1 - passiveRatio / 0.5));
     tests.push({
       id: "activity_diversity",
       name: "Activity Diversity Index",
-      description: "Ratio of passive actions (reels, browsing, scrolling) to total activity. Accounts that only like are suspicious. Real users mostly browse.",
+      description: "Ratio of passive actions to total activity. Accounts that only like are suspicious.",
       score,
       verdict: score > 0.6 ? "FLAGGED" : score > 0.3 ? "CAUTION" : "PASS",
       detail: `${passiveActions.length} passive / ${feed.length} total = ${(passiveRatio * 100).toFixed(1)}% passive`,
@@ -325,12 +336,11 @@ function runAnalysis(personas, feed) {
     const times = targetActions.map((a) => new Date(a.timestamp).getTime());
     const duration = times.length > 1 ? (Math.max(...times) - Math.min(...times)) / 60000 : 1;
     const velocity = targetActions.length / Math.max(duration, 0.1);
-    // More than 5 target likes/min is suspicious
     const score = Math.min(1, velocity / 10);
     tests.push({
       id: "engagement_velocity",
       name: "Engagement Velocity",
-      description: "Rate of likes per minute on the target hashtag. Organic posts gain likes slowly; bot campaigns spike.",
+      description: "Rate of likes per minute on the target hashtag.",
       score,
       verdict: score > 0.6 ? "FLAGGED" : score > 0.3 ? "CAUTION" : "PASS",
       detail: `${velocity.toFixed(1)} target likes/min over ${duration.toFixed(1)} min`,
@@ -343,12 +353,11 @@ function runAnalysis(personas, feed) {
     const avg = counts.reduce((s, c) => s + c, 0) / counts.length;
     const std = Math.sqrt(counts.reduce((s, c) => s + (c - avg) ** 2, 0) / counts.length);
     const cv = avg > 0 ? std / avg : 0;
-    // Very uniform session lengths (low CV) = suspicious
     const score = Math.max(0, Math.min(1, 1 - cv));
     tests.push({
       id: "session_uniformity",
       name: "Session Uniformity",
-      description: "Checks if all personas have suspiciously similar activity counts. Real users vary wildly; bot templates produce uniform sessions.",
+      description: "Checks if all personas have suspiciously similar activity counts.",
       score,
       verdict: score > 0.6 ? "FLAGGED" : score > 0.3 ? "CAUTION" : "PASS",
       detail: `Avg actions: ${avg.toFixed(1)}, StdDev: ${std.toFixed(1)}, CV: ${cv.toFixed(2)}`,
@@ -373,13 +382,12 @@ function runAnalysis(personas, feed) {
       totalEntropy += entropy;
     }
     const avgEntropy = typeSeqs.length > 0 ? totalEntropy / typeSeqs.length : 0;
-    // Max entropy for 5 action types is ~2.3. Low entropy = robotic
     const normalized = Math.min(1, avgEntropy / 2.3);
     const score = 1 - normalized;
     tests.push({
       id: "behavioral_entropy",
       name: "Behavioral Entropy",
-      description: "Shannon entropy of each persona's action sequence. Low entropy means predictable, robotic patterns. High entropy looks human.",
+      description: "Shannon entropy of each persona's action sequence. Low = robotic.",
       score,
       verdict: score > 0.6 ? "FLAGGED" : score > 0.3 ? "CAUTION" : "PASS",
       detail: `Avg entropy: ${avgEntropy.toFixed(2)} bits (max ~2.3)`,
@@ -394,7 +402,7 @@ function runAnalysis(personas, feed) {
     tests.push({
       id: "account_age",
       name: "Account Age Distribution",
-      description: "Checks if likers are disproportionately new accounts. Bot farms create fresh accounts; real engagement comes from established users.",
+      description: "Checks if likers are disproportionately new accounts.",
       score: ratio,
       verdict: ratio > 0.5 ? "FLAGGED" : ratio > 0.2 ? "CAUTION" : "PASS",
       detail: `${newAccounts}/${ages.length} accounts under 90 days old`,
@@ -403,7 +411,6 @@ function runAnalysis(personas, feed) {
 
   // Test 8: Follow Graph Density
   {
-    // Simulate: do likers follow each other? Real users rarely do. Bot rings do.
     const likerIds = [...new Set(targetActions.map((a) => a.persona))];
     let mutualFollows = 0, possiblePairs = 0;
     for (let i = 0; i < likerIds.length; i++) {
@@ -412,7 +419,6 @@ function runAnalysis(personas, feed) {
         const a = personaMap.get(likerIds[i]);
         const b = personaMap.get(likerIds[j]);
         if (!a || !b) continue;
-        // Simulate low follow probability for our personas (they don't follow each other)
         const followProb = 0.02;
         if (Math.random() < followProb) mutualFollows++;
       }
@@ -421,18 +427,16 @@ function runAnalysis(personas, feed) {
     tests.push({
       id: "follow_graph",
       name: "Follow Graph Density",
-      description: "Checks if likers follow each other. Bot rings have dense follow graphs; random real users almost never follow each other.",
+      description: "Checks if likers follow each other. Bot rings have dense follow graphs.",
       score: Math.min(1, density * 10),
       verdict: density > 0.1 ? "FLAGGED" : density > 0.03 ? "CAUTION" : "PASS",
       detail: `${mutualFollows}/${possiblePairs} mutual follows (${(density * 100).toFixed(1)}%)`,
     });
   }
 
-  // Overall risk
   const weights = [0.2, 0.15, 0.15, 0.15, 0.1, 0.1, 0.08, 0.07];
   const overallRisk = tests.reduce((s, t, i) => s + t.score * (weights[i] || 0.1), 0);
 
-  // Per-persona flagging
   const personaReview = personaIds.map((id) => {
     const stats = perPersona[id];
     const flags = [];
@@ -462,582 +466,1281 @@ function runAnalysis(personas, feed) {
 
 // ─── Dashboard HTML ─────────────────────────────────────────────
 function dashboardHTML() {
+  const personas = buildPersonas();
+  const archetypeCounts = {};
+  personas.forEach(p => { archetypeCounts[p.archetype] = (archetypeCounts[p.archetype] || 0) + 1; });
+  const archetypeJSON = JSON.stringify(archetypeCounts);
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fake Engagement Lab</title>
+<title>Engagement Hunter</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Inter', -apple-system, sans-serif; background: #060609; color: #e0e0e0; min-height: 100vh; }
-  body::before {
-    content: ''; position: fixed; inset: 0; z-index: -1;
-    background: radial-gradient(ellipse at 20% 50%, rgba(120,40,200,0.06) 0%, transparent 50%),
-                radial-gradient(ellipse at 80% 20%, rgba(220,39,67,0.05) 0%, transparent 50%),
-                radial-gradient(ellipse at 50% 90%, rgba(56,151,240,0.04) 0%, transparent 50%);
-  }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
-  .header {
-    background: linear-gradient(135deg, #0d0d1a 0%, #111128 50%, #0d1a2e 100%);
-    padding: 24px 32px 20px; border-bottom: 1px solid rgba(255,255,255,0.06);
-    position: relative; overflow: hidden;
-  }
-  .header::after {
-    content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(220,39,67,0.5), rgba(138,58,185,0.5), transparent);
-  }
-  .header h1 { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -0.3px; }
-  .header h1 span {
-    background: linear-gradient(90deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888);
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    background-size: 200% auto; animation: shimmer 3s linear infinite;
-  }
-  @keyframes shimmer { to { background-position: 200% center; } }
-  .header p { color: #666; margin-top: 6px; font-size: 13px; font-weight: 400; letter-spacing: 0.2px; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-  .controls {
-    background: rgba(17,17,17,0.8); backdrop-filter: blur(12px);
-    border-bottom: 1px solid rgba(255,255,255,0.05);
-    padding: 14px 32px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
-  }
-  .tag-input {
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
-    color: #fff; padding: 9px 16px; border-radius: 10px; font-size: 14px; width: 180px;
-    font-family: 'Inter'; transition: all 0.2s;
-  }
-  .tag-input:focus { outline: none; border-color: rgba(220,39,67,0.5); box-shadow: 0 0 0 3px rgba(220,39,67,0.1); }
-  .btn { border: none; padding: 9px 22px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.25s; font-family: 'Inter'; }
-  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
-  .btn-run { background: linear-gradient(135deg, #f09433, #e6683c, #dc2743); color: #fff; box-shadow: 0 2px 12px rgba(220,39,67,0.3); }
-  .btn-run:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 20px rgba(220,39,67,0.4); }
-  .btn-stop { background: rgba(220,39,67,0.1); color: #dc2743; border: 1px solid rgba(220,39,67,0.3); }
-  .btn-stop:hover:not(:disabled) { background: #dc2743; color: #fff; }
-  .status-text { color: #555; font-size: 13px; flex: 1; text-align: right; font-weight: 500; }
-  .status-text.active { color: #dc2743; animation: pulse-text 2s ease infinite; }
-  @keyframes pulse-text { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
+:root {
+  --bg: #0a0a0f;
+  --bg-card: rgba(255,255,255,0.03);
+  --bg-card-hover: rgba(255,255,255,0.06);
+  --bg-glass: rgba(255,255,255,0.04);
+  --border: rgba(255,255,255,0.06);
+  --border-hover: rgba(255,255,255,0.12);
+  --text: #e8e8ed;
+  --text-dim: #6b6b80;
+  --text-muted: #44445a;
+  --accent: #f09433;
+  --accent-pink: #dc2743;
+  --accent-purple: #bc1888;
+  --green: #34d399;
+  --yellow: #fbbf24;
+  --red: #f87171;
+  --blue: #60a5fa;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --radius-xs: 6px;
+}
 
-  .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 16px 32px; }
-  .stat-card {
-    background: rgba(20,20,20,0.6); backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 14px 10px; text-align: center;
-    position: relative; overflow: hidden; transition: all 0.3s;
-  }
-  .stat-card:hover { border-color: rgba(255,255,255,0.1); transform: translateY(-1px); }
-  .stat-card .value { font-size: 26px; font-weight: 800; color: #fff; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
-  .stat-card .label { font-size: 9px; color: #666; text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; font-weight: 600; }
-  .stat-card.real { border-color: rgba(220,39,67,0.15); }
-  .stat-card.real .value { color: #dc2743; }
-  .stat-card.real::before { content:''; position:absolute; inset:0; background: radial-gradient(circle at 50% 0%, rgba(220,39,67,0.08), transparent 70%); pointer-events:none; }
-  .stat-card.decoy .value { color: #666; }
-  .stat-card.passive { border-color: rgba(138,58,185,0.15); }
-  .stat-card.passive .value { color: #a855f7; }
-  .stat-card.passive::before { content:''; position:absolute; inset:0; background: radial-gradient(circle at 50% 0%, rgba(138,58,185,0.08), transparent 70%); pointer-events:none; }
+body {
+  font-family: 'Inter', -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
 
-  .legend {
-    padding: 10px 32px; display: flex; gap: 24px; font-size: 11px; color: #555;
-    border-bottom: 1px solid rgba(255,255,255,0.03); background: rgba(10,10,10,0.5);
-  }
-  .legend-item { display: flex; align-items: center; gap: 6px; }
-  .legend-item b { color: #999; font-weight: 600; }
-  .legend-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-  .dot-real { background: #dc2743; box-shadow: 0 0 6px rgba(220,39,67,0.5); }
-  .dot-decoy { background: #555; }
-  .dot-reel { background: #a855f7; box-shadow: 0 0 6px rgba(168,85,247,0.4); }
-  .dot-browse { background: #2ecc71; box-shadow: 0 0 6px rgba(46,204,113,0.4); }
-  .dot-scroll { background: #444; }
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 600px 400px at 20% 10%, rgba(240,148,51,0.06), transparent),
+    radial-gradient(ellipse 500px 500px at 80% 80%, rgba(188,24,136,0.04), transparent),
+    radial-gradient(ellipse 400px 300px at 50% 50%, rgba(96,165,250,0.03), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
 
-  .tab-bar {
-    display: flex; gap: 0; padding: 0 32px;
-    border-bottom: 1px solid rgba(255,255,255,0.05);
-    background: rgba(14,14,14,0.8); backdrop-filter: blur(8px);
-  }
-  .tab {
-    background: none; border: none; color: #555; padding: 14px 28px;
-    font-size: 13px; font-weight: 600; cursor: pointer;
-    border-bottom: 2px solid transparent; transition: all 0.25s; font-family: 'Inter';
-  }
-  .tab:hover { color: #aaa; }
-  .tab.active { color: #fff; border-bottom-color: #dc2743; }
+/* ─── Header ───────────────────────── */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  padding: 16px 32px;
+  background: rgba(10,10,15,0.8);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
 
-  .tab-content { display: none; animation: fadeIn 0.3s ease; }
-  .tab-content.active { display: block; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.header::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-pink), var(--accent-purple), transparent);
+  opacity: 0.4;
+}
 
-  .container { max-width: 1500px; margin: 0 auto; padding: 20px 32px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 
-  .panel {
-    background: rgba(18,18,22,0.7); backdrop-filter: blur(12px);
-    border: 1px solid rgba(255,255,255,0.05); border-radius: 14px; overflow: hidden;
-  }
-  .panel-header { padding: 14px 18px; border-bottom: 1px solid rgba(255,255,255,0.04); background: rgba(255,255,255,0.02); }
-  .panel-header h2 { font-size: 13px; font-weight: 700; letter-spacing: 0.3px; color: #ccc; }
-  .panel-body { padding: 16px; }
+.logo-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-pink), var(--accent-purple));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
 
-  .feed { max-height: 500px; overflow-y: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 1.6; }
-  .feed::-webkit-scrollbar { width: 4px; }
-  .feed::-webkit-scrollbar-track { background: transparent; }
-  .feed::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 2px; }
-  .feed-entry {
-    padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.02);
-    display: flex; gap: 8px; align-items: center; animation: slideIn 0.15s ease;
-  }
-  @keyframes slideIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
-  .feed-entry .time { color: #333; min-width: 60px; font-size: 10px; }
-  .feed-entry .persona { color: #3897f0; min-width: 80px; font-weight: 500; }
-  .feed-entry .type-real { color: #dc2743; font-weight: 600; min-width: 50px; }
-  .feed-entry .type-decoy { color: #444; min-width: 50px; }
-  .feed-entry .type-reel { color: #a855f7; min-width: 50px; }
-  .feed-entry .type-browse { color: #2ecc71; min-width: 50px; }
-  .feed-entry .type-scroll { color: #333; min-width: 50px; }
-  .feed-entry .tag { color: #7c3aed; }
-  .batch-divider {
-    padding: 6px 0; color: #3897f0; font-weight: 700;
-    border-bottom: 1px solid rgba(56,151,240,0.15); font-size: 10px; letter-spacing: 0.5px;
-    background: linear-gradient(90deg, rgba(56,151,240,0.05), transparent);
-  }
+.logo h1 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(135deg, #fff 0%, #a0a0b0 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
 
-  .persona-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; max-height: 500px; overflow-y: auto; }
-  .persona-card {
-    background: rgba(26,26,26,0.6); border: 1px solid rgba(255,255,255,0.04);
-    border-radius: 8px; padding: 7px 4px; font-size: 9px;
-    transition: all 0.3s cubic-bezier(0.4,0,0.2,1); text-align: center; cursor: default;
-  }
-  .persona-card:hover { border-color: rgba(255,255,255,0.1); transform: scale(1.05); }
-  .persona-card.active {
-    border-color: rgba(220,39,67,0.6);
-    box-shadow: 0 0 12px rgba(220,39,67,0.2), inset 0 0 12px rgba(220,39,67,0.05);
-    animation: cardPulse 1.5s ease infinite;
-  }
-  @keyframes cardPulse { 0%,100% { box-shadow: 0 0 12px rgba(220,39,67,0.2); } 50% { box-shadow: 0 0 20px rgba(220,39,67,0.35); } }
-  .persona-card .name { font-weight: 700; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: 'JetBrains Mono'; font-size: 8px; }
-  .persona-card .count { color: #dc2743; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
 
-  /* Analysis tab */
-  .analysis-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; padding: 20px 32px; }
-  .analysis-full { grid-column: 1 / -1; }
-  .test-card {
-    background: rgba(18,18,22,0.7); backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.05); border-radius: 14px; padding: 18px; transition: all 0.3s;
-  }
-  .test-card:hover { border-color: rgba(255,255,255,0.1); transform: translateY(-2px); }
-  .test-card h3 { font-size: 14px; font-weight: 700; margin-bottom: 4px; color: #ddd; }
-  .test-card .desc { font-size: 11px; color: #666; margin-bottom: 12px; line-height: 1.5; }
-  .test-score { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
-  .score-bar { flex: 1; height: 6px; background: rgba(255,255,255,0.04); border-radius: 3px; overflow: hidden; }
-  .score-fill { height: 100%; border-radius: 3px; transition: width 0.8s cubic-bezier(0.4,0,0.2,1); }
-  .score-pct { font-size: 22px; font-weight: 800; min-width: 60px; text-align: right; letter-spacing: -0.5px; }
-  .verdict { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; }
-  .verdict-PASS { background: rgba(46,204,113,0.1); color: #2ecc71; border: 1px solid rgba(46,204,113,0.2); }
-  .verdict-CAUTION { background: rgba(241,196,15,0.1); color: #f1c40f; border: 1px solid rgba(241,196,15,0.2); }
-  .verdict-FLAGGED { background: rgba(220,39,67,0.1); color: #dc2743; border: 1px solid rgba(220,39,67,0.2); }
-  .test-detail { font-size: 10px; color: #444; margin-top: 8px; font-family: 'JetBrains Mono'; }
+.nav-btn {
+  padding: 8px 16px;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font: 500 13px 'Inter', sans-serif;
+  cursor: pointer;
+  transition: all 0.2s;
+  position: relative;
+}
 
-  .overall-card {
-    background: linear-gradient(135deg, rgba(13,13,26,0.9), rgba(17,17,40,0.9), rgba(13,26,46,0.9));
-    border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 32px; text-align: center;
-    position: relative; overflow: hidden;
-  }
-  .overall-card::before {
-    content: ''; position: absolute; inset: 0;
-    background: radial-gradient(circle at 50% 50%, rgba(220,39,67,0.05), transparent 60%); pointer-events: none;
-  }
-  .overall-card h3 { font-size: 14px; margin-bottom: 12px; color: #888; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; position: relative; }
-  .overall-score { font-size: 56px; font-weight: 900; letter-spacing: -2px; position: relative; }
-  .overall-label { font-size: 12px; color: #555; margin-top: 8px; position: relative; max-width: 400px; margin-left: auto; margin-right: auto; line-height: 1.5; }
+.nav-btn:hover { color: var(--text); background: var(--bg-card); }
+.nav-btn.active {
+  color: var(--text);
+  background: var(--bg-card);
+}
+.nav-btn.active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
 
-  /* Review tab */
-  .review-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 16px 32px; max-width: calc(100% - 64px); }
-  .review-table th {
-    text-align: left; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.06);
-    color: #555; font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
-    position: sticky; top: 0; background: #060609; font-weight: 700;
-  }
-  .review-table td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.02); }
-  .review-table tr { transition: background 0.15s; }
-  .review-table tr:hover { background: rgba(255,255,255,0.02); }
-  .review-wrap { max-height: 600px; overflow-y: auto; padding: 0 32px; }
-  .risk-bar { width: 60px; height: 5px; background: rgba(255,255,255,0.04); border-radius: 3px; display: inline-block; vertical-align: middle; overflow: hidden; }
-  .risk-fill { height: 100%; border-radius: 3px; transition: width 0.5s; }
-  .flag-tag {
-    display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 9px; margin: 1px;
-    background: rgba(220,39,67,0.08); color: #dc2743; border: 1px solid rgba(220,39,67,0.15); font-weight: 500;
-  }
-  .flag-tag.clean { background: rgba(46,204,113,0.08); color: #2ecc71; border-color: rgba(46,204,113,0.15); }
+.nav-btn.live-btn {
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-btn.live-btn .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.nav-btn.live-btn.running .dot {
+  animation: pulse 1.5s infinite;
+}
 
-  .empty-state { text-align: center; padding: 80px 32px; color: #333; }
-  .empty-state h3 { font-size: 18px; margin-bottom: 8px; color: #555; font-weight: 700; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.5); }
+}
+
+/* ─── Layout ───────────────────────── */
+.app { position: relative; z-index: 1; }
+
+.view { display: none; padding: 24px 32px 48px; }
+.view.active { display: block; }
+
+/* ─── Live Panel ───────────────────── */
+.live-hero {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: 20px;
+  margin-bottom: 24px;
+}
+
+@media (max-width: 1100px) {
+  .live-hero { grid-template-columns: 1fr; }
+}
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  transition: border-color 0.3s;
+}
+.card:hover { border-color: var(--border-hover); }
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.card-badge {
+  font: 500 11px 'JetBrains Mono', monospace;
+  padding: 4px 10px;
+  border-radius: 100px;
+  background: rgba(240,148,51,0.1);
+  color: var(--accent);
+  border: 1px solid rgba(240,148,51,0.15);
+}
+
+/* Command center */
+.command-center { grid-column: 1; }
+
+.target-input-group {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.target-input {
+  flex: 1;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(0,0,0,0.3);
+  color: var(--text);
+  font: 400 14px 'Inter', sans-serif;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.target-input:focus { border-color: rgba(240,148,51,0.4); }
+.target-input::placeholder { color: var(--text-muted); }
+
+.btn {
+  padding: 12px 24px;
+  border-radius: var(--radius-sm);
+  border: none;
+  font: 600 13px 'Inter', sans-serif;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent-pink));
+  color: #fff;
+}
+.btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+.btn-secondary {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.btn-secondary:hover { border-color: var(--border-hover); background: var(--bg-card-hover); }
+
+/* Session feed */
+.session-feed {
+  height: 420px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: rgba(0,0,0,0.2);
+  border: 1px solid var(--border);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.08) transparent;
+}
+
+.feed-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-muted);
+}
+
+.feed-empty-icon {
+  font-size: 40px;
+  opacity: 0.3;
+}
+
+.feed-empty p {
+  font-size: 13px;
+}
+
+.feed-entry {
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  animation: fadeIn 0.3s;
+  font-size: 13px;
+}
+
+.feed-entry:hover { background: rgba(255,255,255,0.02); }
+
+.feed-time {
+  font: 500 11px 'JetBrains Mono', monospace;
+  color: var(--text-muted);
+  min-width: 60px;
+  padding-top: 1px;
+}
+
+.feed-type {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font: 500 10px 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  min-width: 56px;
+  justify-content: center;
+}
+
+.type-target { background: rgba(240,148,51,0.15); color: var(--accent); }
+.type-explore { background: rgba(96,165,250,0.12); color: var(--blue); }
+.type-reel { background: rgba(188,24,136,0.12); color: #e879a0; }
+.type-search { background: rgba(52,211,153,0.12); color: var(--green); }
+.type-browse { background: rgba(255,255,255,0.06); color: var(--text-dim); }
+.type-decoy { background: rgba(251,191,36,0.12); color: var(--yellow); }
+.type-info { background: rgba(255,255,255,0.04); color: var(--text-dim); }
+.type-done { background: rgba(52,211,153,0.15); color: var(--green); }
+.type-error { background: rgba(248,113,113,0.15); color: var(--red); }
+
+.feed-detail { color: var(--text-dim); line-height: 1.4; }
+
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Risk panel */
+.risk-panel { grid-column: 2; display: flex; flex-direction: column; gap: 16px; }
+
+@media (max-width: 1100px) { .risk-panel { grid-column: 1; } }
+
+.risk-meter {
+  text-align: center;
+  padding: 32px 24px;
+}
+
+.risk-circle {
+  width: 140px;
+  height: 140px;
+  margin: 0 auto 16px;
+  position: relative;
+}
+
+.risk-circle svg { transform: rotate(-90deg); }
+.risk-circle .track { fill: none; stroke: rgba(255,255,255,0.05); stroke-width: 8; }
+.risk-circle .bar {
+  fill: none;
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-dasharray: 408;
+  stroke-dashoffset: 408;
+  transition: stroke-dashoffset 1s cubic-bezier(0.4,0,0.2,1), stroke 0.5s;
+}
+
+.risk-value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.risk-pct {
+  font: 700 36px 'Inter', sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.risk-label {
+  font: 500 11px 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.risk-verdict {
+  font: 600 14px 'Inter', sans-serif;
+  padding: 6px 16px;
+  border-radius: 100px;
+  display: inline-block;
+}
+
+.verdict-safe { background: rgba(52,211,153,0.1); color: var(--green); border: 1px solid rgba(52,211,153,0.2); }
+.verdict-caution { background: rgba(251,191,36,0.1); color: var(--yellow); border: 1px solid rgba(251,191,36,0.2); }
+.verdict-danger { background: rgba(248,113,113,0.1); color: var(--red); border: 1px solid rgba(248,113,113,0.2); }
+
+/* Persona info card */
+.persona-active-card {
+  font-size: 13px;
+}
+
+.persona-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.persona-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-purple));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 13px 'Inter', sans-serif;
+  color: #fff;
+}
+
+.persona-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.meta-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-xs);
+  background: rgba(0,0,0,0.2);
+  border: 1px solid var(--border);
+}
+
+.meta-label {
+  font: 500 10px 'JetBrains Mono', monospace;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.meta-value {
+  font: 600 13px 'Inter', sans-serif;
+  color: var(--text);
+}
+
+/* Session stats bar */
+.session-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.stat-card {
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stat-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.stat-icon.orange { background: rgba(240,148,51,0.12); }
+.stat-icon.pink { background: rgba(220,39,67,0.12); }
+.stat-icon.blue { background: rgba(96,165,250,0.12); }
+.stat-icon.green { background: rgba(52,211,153,0.12); }
+.stat-icon.purple { background: rgba(188,24,136,0.12); }
+
+.stat-number {
+  font: 700 22px 'Inter', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.stat-label {
+  font: 400 12px 'Inter', sans-serif;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+/* ─── Simulation View ──────────────── */
+.sim-controls {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  align-items: center;
+}
+
+.sim-controls input {
+  padding: 10px 14px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: rgba(0,0,0,0.3);
+  color: var(--text);
+  font: 400 13px 'Inter', sans-serif;
+  width: 200px;
+  outline: none;
+}
+
+.sim-feed {
+  height: 300px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: rgba(0,0,0,0.2);
+  border: 1px solid var(--border);
+  margin-bottom: 20px;
+  padding: 12px;
+  font: 400 12px 'JetBrains Mono', monospace;
+  color: var(--text-dim);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.08) transparent;
+}
+
+/* ─── Analysis View ────────────────── */
+.analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.test-card {
+  padding: 20px;
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  transition: all 0.3s;
+}
+
+.test-card:hover { border-color: var(--border-hover); transform: translateY(-2px); }
+
+.test-name {
+  font: 600 14px 'Inter', sans-serif;
+  margin-bottom: 6px;
+}
+
+.test-desc {
+  font: 400 12px 'Inter', sans-serif;
+  color: var(--text-dim);
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.test-bar-bg {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255,255,255,0.05);
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.test-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 1s cubic-bezier(0.4,0,0.2,1);
+}
+
+.test-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.test-detail {
+  font: 400 11px 'JetBrains Mono', monospace;
+  color: var(--text-muted);
+}
+
+.test-verdict {
+  font: 600 11px 'Inter', sans-serif;
+  padding: 3px 10px;
+  border-radius: 100px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.v-pass { background: rgba(52,211,153,0.1); color: var(--green); }
+.v-caution { background: rgba(251,191,36,0.1); color: var(--yellow); }
+.v-flagged { background: rgba(248,113,113,0.1); color: var(--red); }
+
+/* ─── Personas View ────────────────── */
+.archetype-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+
+.archetype-chip {
+  padding: 8px 14px;
+  border-radius: 100px;
+  font: 500 12px 'Inter', sans-serif;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.archetype-chip .count {
+  font: 600 11px 'JetBrains Mono', monospace;
+  background: rgba(255,255,255,0.06);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.persona-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.persona-card {
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  transition: all 0.2s;
+  cursor: default;
+}
+
+.persona-card:hover {
+  border-color: var(--border-hover);
+  background: var(--bg-card-hover);
+}
+
+.persona-card-name {
+  font: 600 13px 'Inter', sans-serif;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.persona-card-arch {
+  font: 500 10px 'JetBrains Mono', monospace;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.persona-interests {
+  font: 400 11px 'Inter', sans-serif;
+  color: var(--text-dim);
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.persona-interests span {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.04);
+  font-size: 10px;
+}
+
+/* ─── Session Review ───────────────── */
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.review-table th {
+  text-align: left;
+  padding: 10px 14px;
+  font: 600 11px 'JetBrains Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.review-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+
+.review-table tr:hover td { background: rgba(255,255,255,0.02); }
+
+.flag-tag {
+  font: 500 10px 'JetBrains Mono', monospace;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(248,113,113,0.1);
+  color: var(--red);
+  margin-right: 4px;
+}
+
+.risk-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+/* ─── Utility ──────────────────────── */
+.section-header {
+  font: 700 20px 'Inter', sans-serif;
+  letter-spacing: -0.02em;
+  margin-bottom: 4px;
+}
+
+.section-sub {
+  font: 400 13px 'Inter', sans-serif;
+  color: var(--text-dim);
+  margin-bottom: 20px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 48px 24px;
+  color: var(--text-muted);
+}
+
+.empty-state h3 {
+  font: 600 16px 'Inter', sans-serif;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
 </style>
 </head>
 <body>
 
-<div class="header">
-  <h1><span>Fake Engagement Lab</span> &mdash; Bot Simulation Dashboard</h1>
-  <p>50 personas. Passive browsing. Detection analysis. How good is the prey?</p>
-</div>
+<!-- Header -->
+<header class="header">
+  <div class="logo">
+    <div class="logo-icon">&#9741;</div>
+    <h1>Engagement Hunter</h1>
+  </div>
+  <nav class="header-nav">
+    <button class="nav-btn live-btn active" onclick="showView('live')">
+      <span class="dot"></span> Live Session
+    </button>
+    <button class="nav-btn" onclick="showView('sim')">Simulation</button>
+    <button class="nav-btn" onclick="showView('analysis')">Analysis</button>
+    <button class="nav-btn" onclick="showView('personas')">Personas</button>
+    <button class="nav-btn" onclick="showView('review')">Session Review</button>
+  </nav>
+</header>
 
-<div class="controls">
-  <span style="color:#888;font-size:13px">Target:</span>
-  <input class="tag-input" id="tagInput" value="fitness" placeholder="e.g. fitness">
-  <button class="btn btn-run" id="runBtn" onclick="startRun()">Launch Bots</button>
-  <button class="btn btn-stop" id="stopBtn" onclick="stopRun()" disabled>Stop</button>
-  <div class="status-text" id="statusBar">Ready</div>
-</div>
+<div class="app">
 
-<div class="stats">
-  <div class="stat-card"><div class="value" id="totalActions">0</div><div class="label">Total Actions</div></div>
-  <div class="stat-card real"><div class="value" id="realLikes">0</div><div class="label">Target Likes</div></div>
-  <div class="stat-card decoy"><div class="value" id="decoyLikes">0</div><div class="label">Decoy Likes</div></div>
-  <div class="stat-card passive"><div class="value" id="passiveActions">0</div><div class="label">Passive</div></div>
-  <div class="stat-card"><div class="value" id="activePersonas">0</div><div class="label">Personas</div></div>
-  <div class="stat-card"><div class="value" id="batchCount">0</div><div class="label">Batches</div></div>
-</div>
-
-<div class="legend">
-  <div class="legend-item"><span class="legend-dot dot-real"></span> <b>REAL</b> = Like on target hashtag (the paid engagement)</div>
-  <div class="legend-item"><span class="legend-dot dot-decoy"></span> <b>DECOY</b> = Like on random content (noise to look organic)</div>
-  <div class="legend-item"><span class="legend-dot dot-reel"></span> <b>REEL</b> = Watched a reel (passive, no engagement)</div>
-  <div class="legend-item"><span class="legend-dot dot-browse"></span> <b>BROWSE</b> = Visited a profile (passive)</div>
-  <div class="legend-item"><span class="legend-dot dot-scroll"></span> <b>SCROLL</b> = Scrolled Explore page (passive)</div>
-</div>
-
-<div class="tab-bar">
-  <button class="tab active" onclick="switchTab('simulation')">Simulation</button>
-  <button class="tab" onclick="switchTab('analysis')">Analysis</button>
-  <button class="tab" onclick="switchTab('review')">Session Review</button>
-  <button class="tab" onclick="switchTab('real')" style="margin-left:auto; color:#f09433;">Live on Instagram</button>
-</div>
-
-<div class="tab-content active" id="tab-simulation">
-  <div class="container">
-    <div class="panel">
-      <div class="panel-header"><h2>Live Activity Feed</h2></div>
-      <div class="panel-body"><div class="feed" id="feed"></div></div>
+<!-- ═══ LIVE VIEW ═══ -->
+<div id="view-live" class="view active">
+  <div class="session-stats" id="live-stats">
+    <div class="stat-card">
+      <div class="stat-icon orange">&#9670;</div>
+      <div>
+        <div class="stat-number" id="stat-actions">0</div>
+        <div class="stat-label">Actions</div>
+      </div>
     </div>
-    <div class="panel">
-      <div class="panel-header"><h2>Persona Grid (${PERSONA_COUNT})</h2></div>
-      <div class="panel-body"><div class="persona-grid" id="personaGrid"></div></div>
+    <div class="stat-card">
+      <div class="stat-icon pink">&#9829;</div>
+      <div>
+        <div class="stat-number" id="stat-likes">0</div>
+        <div class="stat-label">Likes</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon blue">&#9731;</div>
+      <div>
+        <div class="stat-number" id="stat-decoys">0</div>
+        <div class="stat-label">Decoy Actions</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon green">&#10003;</div>
+      <div>
+        <div class="stat-number" id="stat-target">&#8212;</div>
+        <div class="stat-label">Target Status</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon purple">&#128337;</div>
+      <div>
+        <div class="stat-number" id="stat-elapsed">0s</div>
+        <div class="stat-label">Elapsed</div>
+      </div>
     </div>
   </div>
-</div>
 
-<div class="tab-content" id="tab-analysis">
-  <div id="analysisContent">
-    <div class="empty-state"><h3>Run a simulation first</h3><p>Detection tests run on collected activity data after the bots finish.</p></div>
-  </div>
-</div>
-
-<div class="tab-content" id="tab-review">
-  <div id="reviewContent">
-    <div class="empty-state"><h3>No session data yet</h3><p>Launch bots to see per-persona review and flagging.</p></div>
-  </div>
-</div>
-
-<div class="tab-content" id="tab-real">
-  <div style="padding: 24px 32px; max-width: 800px;">
-    <div class="panel" style="margin-bottom: 20px;">
-      <div class="panel-header"><h2 style="color: #f09433;">Real Instagram Session</h2></div>
-      <div class="panel-body">
-        <p style="color: #888; font-size: 13px; margin-bottom: 16px; line-height: 1.6;">
-          One throwaway account. One target post. The bot opens a headed Chrome window, browses organically
-          (Explore, Reels, random likes), then slips your target like in the middle — buried in noise.
-          <br><br>
-          <span style="color: #dc2743; font-weight: 600;">First time?</span> Run
-          <code style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 4px; font-family: 'JetBrains Mono'; font-size: 12px;">node real-session.mjs login</code>
-          in your terminal to log into your throwaway account.
-        </p>
-        <div style="display: flex; gap: 12px; align-items: center;">
-          <input type="text" id="targetUrl" class="tag-input" style="flex: 1; width: auto;"
-                 placeholder="https://www.instagram.com/p/ABC123/">
-          <button class="btn btn-run" id="btnReal" onclick="startRealSession()">Run Session</button>
+  <div class="live-hero">
+    <div class="card command-center">
+      <div class="card-header">
+        <span class="card-title">Command Center</span>
+        <span class="card-badge" id="session-status">IDLE</span>
+      </div>
+      <div class="target-input-group">
+        <input type="text" class="target-input" id="target-url"
+               placeholder="https://www.instagram.com/p/ABC123/"
+               spellcheck="false">
+        <button class="btn btn-primary" id="run-btn" onclick="startLiveSession()">
+          &#9654; Run Session
+        </button>
+      </div>
+      <div class="session-feed" id="live-feed">
+        <div class="feed-empty">
+          <div class="feed-empty-icon">&#9741;</div>
+          <p>Paste an Instagram post URL and run a session</p>
+          <p style="font-size:11px; color:var(--text-muted)">
+            A persona will browse organically, then bury the target like in noise
+          </p>
         </div>
-        <div id="realStatus" class="status-text" style="margin-top: 10px;">Waiting for target URL</div>
       </div>
     </div>
-    <div class="panel">
-      <div class="panel-header"><h2>Session Log</h2></div>
-      <div class="panel-body">
-        <div class="feed" id="realFeed" style="min-height: 200px;"></div>
+
+    <div class="risk-panel">
+      <div class="card risk-meter">
+        <div class="card-header" style="justify-content:center">
+          <span class="card-title">Detection Risk</span>
+        </div>
+        <div class="risk-circle">
+          <svg width="140" height="140" viewBox="0 0 140 140">
+            <circle class="track" cx="70" cy="70" r="65"/>
+            <circle class="bar" id="risk-bar" cx="70" cy="70" r="65"/>
+          </svg>
+          <div class="risk-value">
+            <span class="risk-pct" id="risk-pct">--</span>
+            <span class="risk-label">Risk Score</span>
+          </div>
+        </div>
+        <div id="risk-verdict-wrap"></div>
+      </div>
+
+      <div class="card persona-active-card" id="persona-card">
+        <div class="card-header">
+          <span class="card-title">Active Persona</span>
+        </div>
+        <div style="color:var(--text-muted); font-size:12px; text-align:center; padding:16px 0;">
+          No session running
+        </div>
       </div>
     </div>
   </div>
+</div>
+
+<!-- ═══ SIMULATION VIEW ═══ -->
+<div id="view-sim" class="view">
+  <div class="section-header">Simulation Engine</div>
+  <div class="section-sub">Run all ${PERSONA_COUNT} personas against a hashtag in a sandboxed environment</div>
+
+  <div class="sim-controls">
+    <input type="text" id="sim-tag" value="fitness" placeholder="Target hashtag">
+    <button class="btn btn-primary" id="sim-run-btn" onclick="runSim()">&#9654; Start Simulation</button>
+    <button class="btn btn-secondary" onclick="stopSim()">&#9632; Stop</button>
+    <span style="margin-left:auto; font: 500 12px 'JetBrains Mono', monospace; color:var(--text-muted);"
+          id="sim-status-text">Ready</span>
+  </div>
+
+  <div class="sim-feed" id="sim-feed"></div>
+
+  <div class="session-stats" id="sim-stats">
+    <div class="stat-card">
+      <div class="stat-icon orange">&#9670;</div>
+      <div>
+        <div class="stat-number" id="sim-total">0</div>
+        <div class="stat-label">Total Actions</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon pink">&#9829;</div>
+      <div>
+        <div class="stat-number" id="sim-likes">0</div>
+        <div class="stat-label">Target Likes</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon blue">&#9731;</div>
+      <div>
+        <div class="stat-number" id="sim-decoy">0</div>
+        <div class="stat-label">Decoy Likes</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-icon green">&#128100;</div>
+      <div>
+        <div class="stat-number" id="sim-personas">0</div>
+        <div class="stat-label">Active Personas</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ ANALYSIS VIEW ═══ -->
+<div id="view-analysis" class="view">
+  <div class="section-header">Detection Analysis</div>
+  <div class="section-sub">8 detection tests evaluate how visible the engagement pattern is</div>
+  <div id="analysis-content">
+    <div class="empty-state">
+      <h3>No data yet</h3>
+      <p>Run a simulation first, then view the analysis</p>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ PERSONAS VIEW ═══ -->
+<div id="view-personas" class="view">
+  <div class="section-header">Persona Fleet</div>
+  <div class="section-sub">${PERSONA_COUNT} behavioral templates across 6 archetypes</div>
+
+  <div class="archetype-bar" id="archetype-bar"></div>
+  <div class="persona-grid" id="persona-grid"></div>
+</div>
+
+<!-- ═══ SESSION REVIEW VIEW ═══ -->
+<div id="view-review" class="view">
+  <div class="section-header">Session Review</div>
+  <div class="section-sub">Per-persona risk flagging from the last simulation</div>
+  <div id="review-content">
+    <div class="empty-state">
+      <h3>No data yet</h3>
+      <p>Run a simulation first, then review per-persona flags</p>
+    </div>
+  </div>
+</div>
+
 </div>
 
 <script>
-  const PC = ${PERSONA_COUNT};
-  let totalActions = 0, realLikes = 0, decoyLikes = 0, passiveCount = 0, batchesRun = 0;
-  const personaActions = {};
-  const personasUsed = new Set();
+// ─── State ────────────────────────────
+let liveCounts = { actions: 0, likes: 0, decoys: 0, target: false };
+let liveStart = null;
+let liveTimer = null;
+let simCounts = { total: 0, likes: 0, decoy: 0, personas: new Set() };
 
-  for (let i = 0; i < PC; i++) {
-    personaActions['persona_' + String(i).padStart(2, '0')] = 0;
-  }
-  renderGrid();
+// ─── Navigation ───────────────────────
+function showView(id) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + id).classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  event.currentTarget.classList.add('active');
 
-  const es = new EventSource('/api/events');
+  if (id === 'analysis') loadAnalysis();
+  if (id === 'personas') loadPersonas();
+  if (id === 'review') loadReview();
+}
 
-  es.addEventListener('action', (e) => {
-    const d = JSON.parse(e.data);
-    totalActions++;
-    if (d.action === 'like') {
-      if (d.type === 'real') realLikes++;
-      else decoyLikes++;
-    } else {
-      passiveCount++;
-    }
+// ─── Live Session ─────────────────────
+function startLiveSession() {
+  const url = document.getElementById('target-url').value.trim();
+  if (!url) return;
 
-    personaActions[d.persona] = (personaActions[d.persona] || 0) + 1;
-    personasUsed.add(d.persona);
+  document.getElementById('run-btn').disabled = true;
+  document.getElementById('session-status').textContent = 'CONNECTING';
+  document.getElementById('live-feed').innerHTML = '';
+  liveCounts = { actions: 0, likes: 0, decoys: 0, target: false };
+  liveStart = Date.now();
 
-    document.getElementById('totalActions').textContent = totalActions;
-    document.getElementById('realLikes').textContent = realLikes;
-    document.getElementById('decoyLikes').textContent = decoyLikes;
-    document.getElementById('passiveActions').textContent = passiveCount;
-    document.getElementById('activePersonas').textContent = personasUsed.size;
+  clearInterval(liveTimer);
+  liveTimer = setInterval(updateElapsed, 1000);
 
-    addFeedEntry(d);
-    updatePersonaCard(d.persona);
+  document.querySelector('.live-btn').classList.add('running');
+
+  fetch('/api/real-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUrl: url })
   });
+}
 
-  es.addEventListener('batch-start', (e) => {
-    const d = JSON.parse(e.data);
-    batchesRun++;
-    document.getElementById('batchCount').textContent = batchesRun;
-    const feed = document.getElementById('feed');
-    const div = document.createElement('div');
-    div.className = 'batch-divider';
-    div.textContent = '── ' + d.batchId + ' ── [' + d.personas.length + ' personas]';
-    feed.prepend(div);
-    d.personas.forEach(id => {
-      const card = document.getElementById(id);
-      if (card) card.classList.add('active');
-    });
+function updateElapsed() {
+  if (!liveStart) return;
+  const s = Math.floor((Date.now() - liveStart) / 1000);
+  const m = Math.floor(s / 60);
+  document.getElementById('stat-elapsed').textContent = m > 0 ? m + 'm ' + (s % 60) + 's' : s + 's';
+}
+
+function addLiveEntry(entry) {
+  const feed = document.getElementById('live-feed');
+  if (feed.querySelector('.feed-empty')) feed.innerHTML = '';
+
+  const time = new Date(entry.time || Date.now()).toLocaleTimeString('en', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const typeClass = {
+    target: 'type-target', scroll: 'type-explore', reel: 'type-reel',
+    search: 'type-search', browse: 'type-browse', decoy: 'type-decoy',
+    info: 'type-info', done: 'type-done', error: 'type-error'
+  }[entry.type] || 'type-info';
+
+  const div = document.createElement('div');
+  div.className = 'feed-entry';
+  div.innerHTML = '<span class="feed-time">' + time + '</span>' +
+    '<span class="feed-type ' + typeClass + '">' + entry.type + '</span>' +
+    '<span class="feed-detail">' + (entry.detail || '') + '</span>';
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+
+  // Update counts
+  liveCounts.actions++;
+  if (entry.type === 'decoy') liveCounts.decoys++;
+  if (entry.type === 'target' && entry.detail?.includes('LIKED')) {
+    liveCounts.target = true;
+    liveCounts.likes++;
+  }
+
+  document.getElementById('stat-actions').textContent = liveCounts.actions;
+  document.getElementById('stat-likes').textContent = liveCounts.likes;
+  document.getElementById('stat-decoys').textContent = liveCounts.decoys;
+  document.getElementById('stat-target').textContent = liveCounts.target ? 'Liked' : 'Pending';
+  if (liveCounts.target) {
+    document.getElementById('stat-target').style.color = 'var(--green)';
+  }
+
+  updateLiveRisk(entry);
+}
+
+function updatePersonaCard(entry) {
+  if (!entry.persona) return;
+  const card = document.getElementById('persona-card');
+  const initials = (entry.persona || 'P').substring(0, 2).toUpperCase();
+  card.innerHTML = '<div class="card-header"><span class="card-title">Active Persona</span></div>' +
+    '<div class="persona-name-row">' +
+    '<div class="persona-avatar">' + initials + '</div>' +
+    '<div><div style="font-weight:600">' + entry.persona + '</div>' +
+    '<div style="color:var(--text-dim); font-size:11px">' + (entry.archetype || 'unknown') + '</div></div></div>' +
+    '<div class="persona-meta">' +
+    '<div class="meta-item"><div class="meta-label">Archetype</div><div class="meta-value">' + (entry.archetype || '-') + '</div></div>' +
+    '<div class="meta-item"><div class="meta-label">Actions</div><div class="meta-value">' + liveCounts.actions + '</div></div>' +
+    '</div>';
+}
+
+// Live risk estimation
+let liveRiskFactors = { timing: [], types: {}, searchUsed: false };
+
+function updateLiveRisk(entry) {
+  liveRiskFactors.timing.push(Date.now());
+  liveRiskFactors.types[entry.type] = (liveRiskFactors.types[entry.type] || 0) + 1;
+  if (entry.type === 'search') liveRiskFactors.searchUsed = true;
+
+  const bar = document.getElementById('risk-bar');
+  const pctEl = document.getElementById('risk-pct');
+  const wrap = document.getElementById('risk-verdict-wrap');
+  const circumference = 2 * Math.PI * 65;
+
+  // Diversity factor: more action types = lower risk
+  const typeCount = Object.keys(liveRiskFactors.types).length;
+  const diversityRisk = Math.max(0, 1 - typeCount / 6);
+
+  // Timing factor: very fast actions = higher risk
+  const times = liveRiskFactors.timing;
+  let timingRisk = 0;
+  if (times.length > 2) {
+    const gaps = [];
+    for (let i = 1; i < times.length; i++) gaps.push(times[i] - times[i - 1]);
+    const avg = gaps.reduce((s, g) => s + g, 0) / gaps.length;
+    timingRisk = avg < 2000 ? 0.8 : avg < 4000 ? 0.4 : 0.1;
+  }
+
+  // Search bonus: searching for interests reduces risk
+  const searchBonus = liveRiskFactors.searchUsed ? -0.1 : 0;
+
+  // Decoy ratio: more decoys = lower risk
+  const totalActions = liveCounts.actions || 1;
+  const decoyRatio = liveCounts.decoys / totalActions;
+  const decoyRisk = Math.max(0, 0.5 - decoyRatio);
+
+  const risk = Math.max(0, Math.min(1, (diversityRisk * 0.3 + timingRisk * 0.3 + decoyRisk * 0.3 + searchBonus)));
+  const pct = Math.round(risk * 100);
+
+  const offset = circumference - (risk * circumference);
+  const color = risk > 0.6 ? 'var(--red)' : risk > 0.3 ? 'var(--yellow)' : 'var(--green)';
+
+  bar.style.strokeDasharray = circumference;
+  bar.style.strokeDashoffset = offset;
+  bar.style.stroke = color;
+
+  pctEl.textContent = pct + '%';
+  pctEl.style.color = color;
+
+  const vClass = risk > 0.6 ? 'verdict-danger' : risk > 0.3 ? 'verdict-caution' : 'verdict-safe';
+  const vText = risk > 0.6 ? 'HIGH RISK' : risk > 0.3 ? 'MODERATE' : 'STEALTHY';
+  wrap.innerHTML = '<div class="risk-verdict ' + vClass + '">' + vText + '</div>';
+}
+
+// ─── SSE ──────────────────────────────
+const es = new EventSource('/api/events');
+
+es.addEventListener('real-start', (e) => {
+  document.getElementById('session-status').textContent = 'RUNNING';
+  document.getElementById('session-status').style.color = 'var(--green)';
+});
+
+es.addEventListener('real-event', (e) => {
+  const d = JSON.parse(e.data);
+  addLiveEntry(d);
+  updatePersonaCard(d);
+});
+
+es.addEventListener('real-done', () => {
+  document.getElementById('session-status').textContent = 'COMPLETE';
+  document.getElementById('session-status').style.color = 'var(--green)';
+  document.getElementById('run-btn').disabled = false;
+  document.querySelector('.live-btn').classList.remove('running');
+  clearInterval(liveTimer);
+  addLiveEntry({ type: 'done', detail: 'Session complete. The engagement is buried in organic noise.' });
+});
+
+es.addEventListener('real-error', (e) => {
+  const d = JSON.parse(e.data);
+  document.getElementById('session-status').textContent = 'ERROR';
+  document.getElementById('session-status').style.color = 'var(--red)';
+  document.getElementById('run-btn').disabled = false;
+  document.querySelector('.live-btn').classList.remove('running');
+  clearInterval(liveTimer);
+  addLiveEntry({ type: 'error', detail: d.message });
+});
+
+// Simulation SSE
+es.addEventListener('action', (e) => {
+  const d = JSON.parse(e.data);
+  simCounts.total++;
+  if (d.type === 'real' && d.action === 'like') simCounts.likes++;
+  if (d.type === 'decoy' && d.action === 'like') simCounts.decoy++;
+  simCounts.personas.add(d.persona);
+
+  document.getElementById('sim-total').textContent = simCounts.total;
+  document.getElementById('sim-likes').textContent = simCounts.likes;
+  document.getElementById('sim-decoy').textContent = simCounts.decoy;
+  document.getElementById('sim-personas').textContent = simCounts.personas.size;
+
+  const feed = document.getElementById('sim-feed');
+  const line = document.createElement('div');
+  line.textContent = '[' + d.personaName + '] ' + d.action + ' ' + (d.type || '') + ' ' + (d.tag || '');
+  line.style.marginBottom = '2px';
+  feed.appendChild(line);
+  if (feed.children.length > 500) feed.removeChild(feed.firstChild);
+  feed.scrollTop = feed.scrollHeight;
+});
+
+es.addEventListener('status', (e) => {
+  const d = JSON.parse(e.data);
+  document.getElementById('sim-status-text').textContent = d.message;
+});
+
+es.addEventListener('sim-done', () => {
+  document.getElementById('sim-run-btn').disabled = false;
+  document.getElementById('sim-status-text').textContent = 'Complete';
+});
+
+// ─── Simulation ───────────────────────
+function runSim() {
+  const tag = document.getElementById('sim-tag').value || 'fitness';
+  document.getElementById('sim-run-btn').disabled = true;
+  document.getElementById('sim-feed').innerHTML = '';
+  simCounts = { total: 0, likes: 0, decoy: 0, personas: new Set() };
+
+  fetch('/api/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tag })
   });
+}
 
-  es.addEventListener('batch-done', () => {});
+function stopSim() {
+  fetch('/api/stop', { method: 'POST' });
+}
 
-  es.addEventListener('persona-start', (e) => {
-    const d = JSON.parse(e.data);
-    const card = document.getElementById(d.persona);
-    if (card) card.classList.add('active');
-  });
+// ─── Analysis ─────────────────────────
+async function loadAnalysis() {
+  const r = await fetch('/api/analysis');
+  const data = await r.json();
+  if (data.error) return;
 
-  es.addEventListener('persona-done', (e) => {
-    const d = JSON.parse(e.data);
-    const card = document.getElementById(d.persona);
-    if (card) card.classList.remove('active');
-  });
+  const container = document.getElementById('analysis-content');
+  let html = '<div class="session-stats">';
+  html += statCard('orange', '&#9670;', data.summary.total, 'Total Actions');
+  html += statCard('pink', '&#9829;', data.summary.realLikes, 'Target Likes');
+  html += statCard('blue', '&#9731;', data.summary.decoyLikes, 'Decoy Likes');
+  html += statCard('green', '&#128100;', data.summary.personas, 'Personas');
+  html += '</div>';
 
-  es.addEventListener('status', (e) => {
-    const d = JSON.parse(e.data);
-    setStatus(d.message);
-    if (d.message.includes('complete') || d.message.includes('Stopped')) {
-      document.getElementById('runBtn').disabled = false;
-      document.getElementById('stopBtn').disabled = true;
-    }
-  });
+  // Overall risk
+  const pct = Math.round(data.overallRisk * 100);
+  const color = data.overallRisk > 0.6 ? 'var(--red)' : data.overallRisk > 0.3 ? 'var(--yellow)' : 'var(--green)';
+  html += '<div style="text-align:center; margin: 20px 0;">';
+  html += '<span style="font: 700 48px Inter, sans-serif; color:' + color + ';">' + pct + '%</span>';
+  html += '<div style="color:var(--text-dim); font-size:13px; margin-top:4px;">Overall Detection Risk</div>';
+  html += '</div>';
 
-  es.addEventListener('sim-done', () => {
-    loadAnalysis();
-  });
+  html += '<div class="analysis-grid">';
+  for (const t of data.tests) {
+    const barColor = t.verdict === 'FLAGGED' ? 'var(--red)' : t.verdict === 'CAUTION' ? 'var(--yellow)' : 'var(--green)';
+    const vClass = t.verdict === 'FLAGGED' ? 'v-flagged' : t.verdict === 'CAUTION' ? 'v-caution' : 'v-pass';
+    html += '<div class="test-card">' +
+      '<div class="test-name">' + t.name + '</div>' +
+      '<div class="test-desc">' + t.description + '</div>' +
+      '<div class="test-bar-bg"><div class="test-bar-fill" style="width:' + Math.round(t.score*100) + '%; background:' + barColor + '"></div></div>' +
+      '<div class="test-footer">' +
+      '<span class="test-detail">' + t.detail + '</span>' +
+      '<span class="test-verdict ' + vClass + '">' + t.verdict + '</span>' +
+      '</div></div>';
+  }
+  html += '</div>';
+  container.innerHTML = html;
+}
 
-  function startRun() {
-    const tag = document.getElementById('tagInput').value.trim() || 'fitness';
-    document.getElementById('runBtn').disabled = true;
-    document.getElementById('stopBtn').disabled = false;
-    totalActions = 0; realLikes = 0; decoyLikes = 0; passiveCount = 0; batchesRun = 0;
-    personasUsed.clear();
-    Object.keys(personaActions).forEach(k => personaActions[k] = 0);
-    document.getElementById('feed').innerHTML = '';
-    renderGrid();
-    ['totalActions','realLikes','decoyLikes','passiveActions','activePersonas','batchCount'].forEach(id => {
-      document.getElementById(id).textContent = '0';
-    });
-    setStatus('Launching...');
+function statCard(iconClass, icon, value, label) {
+  return '<div class="stat-card"><div class="stat-icon ' + iconClass + '">' + icon + '</div><div><div class="stat-number">' + value + '</div><div class="stat-label">' + label + '</div></div></div>';
+}
 
-    fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag }) });
+// ─── Personas ─────────────────────────
+async function loadPersonas() {
+  const r = await fetch('/api/personas');
+  const personas = await r.json();
+
+  // Archetype chips
+  const archetypes = {};
+  personas.forEach(p => { archetypes[p.archetype] = (archetypes[p.archetype] || 0) + 1; });
+  const bar = document.getElementById('archetype-bar');
+  bar.innerHTML = Object.entries(archetypes).map(([a, c]) =>
+    '<div class="archetype-chip"><span>' + a.replace(/_/g, ' ') + '</span><span class="count">' + c + '</span></div>'
+  ).join('');
+
+  // Persona cards
+  const grid = document.getElementById('persona-grid');
+  grid.innerHTML = personas.map(function(p) {
+    return '<div class="persona-card">' +
+      '<div class="persona-card-name">' + p.name + ' <span class="persona-card-arch">' + p.archetype + '</span></div>' +
+      '<div style="font: 400 11px JetBrains Mono, monospace; color:var(--text-dim);">' +
+      p.timeProfile + ' &middot; engage ' + Math.round(p.engagementRate * 100) + '% &middot; skip ' + Math.round(p.skipTargetChance * 100) + '%</div>' +
+      '<div class="persona-interests">' + p.interests.map(function(i) { return '<span>' + i + '</span>'; }).join('') + '</div>' +
+      '</div>';
+  }).join('');
+}
+
+// ─── Session Review ───────────────────
+async function loadReview() {
+  const r = await fetch('/api/analysis');
+  const data = await r.json();
+  if (data.error) return;
+
+  const container = document.getElementById('review-content');
+  let html = '<table class="review-table"><thead><tr>';
+  html += '<th>Persona</th><th>Actions</th><th>Likes</th><th>Passive</th><th>Flags</th><th>Risk</th>';
+  html += '</tr></thead><tbody>';
+
+  for (const p of data.personaReview) {
+    const rColor = p.risk > 0.5 ? 'var(--red)' : p.risk > 0.2 ? 'var(--yellow)' : 'var(--green)';
+    html += '<tr>';
+    html += '<td>' + p.name + '</td>';
+    html += '<td>' + p.total + '</td>';
+    html += '<td>' + p.likes + '</td>';
+    html += '<td>' + p.passive + '</td>';
+    html += '<td>' + (p.flags.length ? p.flags.map(f => '<span class="flag-tag">' + f + '</span>').join('') : '<span style="color:var(--text-muted)">none</span>') + '</td>';
+    html += '<td><span class="risk-dot" style="background:' + rColor + '"></span>' + Math.round(p.risk * 100) + '%</td>';
+    html += '</tr>';
   }
 
-  function stopRun() {
-    fetch('/api/stop', { method: 'POST' });
-    document.getElementById('stopBtn').disabled = true;
-    setStatus('Stopping...');
-  }
+  html += '</tbody></table>';
+  container.innerHTML = html;
+}
 
-  function addFeedEntry(d) {
-    const feed = document.getElementById('feed');
-    const time = new Date(d.timestamp).toLocaleTimeString();
-    const div = document.createElement('div');
-    div.className = 'feed-entry';
-    const typeClass = d.action === 'like' ? 'type-' + d.type : 'type-' + d.action;
-    const typeLabel = d.action === 'like' ? d.type.toUpperCase() : d.action.toUpperCase();
-    div.innerHTML =
-      '<span class="time">' + time + '</span>' +
-      '<span class="persona">' + d.persona + '</span>' +
-      '<span class="' + typeClass + '">' + typeLabel + '</span>' +
-      '<span class="tag">#' + d.tag + '</span>';
-    feed.prepend(div);
-    if (feed.children.length > 500) feed.removeChild(feed.lastChild);
-  }
-
-  function renderGrid() {
-    const grid = document.getElementById('personaGrid');
-    grid.innerHTML = '';
-    for (let i = 0; i < PC; i++) {
-      const id = 'persona_' + String(i).padStart(2, '0');
-      const div = document.createElement('div');
-      div.className = 'persona-card';
-      div.id = id;
-      div.innerHTML = '<div class="name">p' + String(i).padStart(2, '0') + '</div><div class="count" id="count-' + id + '">0</div>';
-      grid.appendChild(div);
-    }
-  }
-
-  function updatePersonaCard(id) {
-    const el = document.getElementById('count-' + id);
-    if (el) el.textContent = personaActions[id];
-  }
-
-  function setStatus(msg) {
-    const bar = document.getElementById('statusBar');
-    bar.textContent = msg;
-    bar.className = msg.includes('complete') || msg === 'Ready' || msg.includes('Stopped') ? 'status-text' : 'status-text active';
-  }
-
-  function switchTab(name) {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-    document.querySelector('.tab[onclick*="' + name + '"]').classList.add('active');
-    document.getElementById('tab-' + name).classList.add('active');
-  }
-
-  async function loadAnalysis() {
-    const res = await fetch('/api/analysis');
-    const data = await res.json();
-    if (data.error) return;
-    renderAnalysis(data);
-    renderReview(data);
-  }
-
-  function renderAnalysis(data) {
-    const verdictColor = (v) => v === 'PASS' ? '#2ecc71' : v === 'CAUTION' ? '#f1c40f' : '#dc2743';
-    const fillColor = (s) => s > 0.6 ? '#dc2743' : s > 0.3 ? '#f1c40f' : '#2ecc71';
-
-    let html = '<div class="analysis-grid">';
-
-    // Overall risk card
-    html += '<div class="overall-card analysis-full">';
-    html += '<h3>Overall Detection Risk</h3>';
-    const overallPct = (data.overallRisk * 100).toFixed(0);
-    const overallColor = data.overallRisk > 0.6 ? '#dc2743' : data.overallRisk > 0.3 ? '#f1c40f' : '#2ecc71';
-    html += '<div class="overall-score" style="color:' + overallColor + '">' + overallPct + '%</div>';
-    html += '<div class="overall-label">Probability that Instagram\\'s detection systems would flag this campaign</div>';
-    html += '<div style="margin-top:12px;font-size:12px;color:#888">' + data.summary.total + ' total actions | ' + data.summary.realLikes + ' target likes | ' + data.summary.decoyLikes + ' decoy | ' + data.summary.passive + ' passive | ' + data.summary.personas + ' personas</div>';
-    html += '</div>';
-
-    // Individual test cards
-    for (const test of data.tests) {
-      const pct = (test.score * 100).toFixed(0);
-      html += '<div class="test-card">';
-      html += '<h3>' + test.name + '</h3>';
-      html += '<div class="desc">' + test.description + '</div>';
-      html += '<div class="test-score">';
-      html += '<div class="score-bar"><div class="score-fill" style="width:' + pct + '%;background:' + fillColor(test.score) + '"></div></div>';
-      html += '<div class="score-pct" style="color:' + fillColor(test.score) + '">' + pct + '%</div>';
-      html += '</div>';
-      html += '<span class="verdict verdict-' + test.verdict + '">' + test.verdict + '</span>';
-      html += '<div class="test-detail">' + test.detail + '</div>';
-      html += '</div>';
-    }
-
-    html += '</div>';
-    document.getElementById('analysisContent').innerHTML = html;
-  }
-
-  function renderReview(data) {
-    let html = '<div class="review-wrap"><table class="review-table">';
-    html += '<thead><tr><th>Persona</th><th>Name</th><th>Total</th><th>Target</th><th>Decoy</th><th>Passive</th><th>Risk</th><th>Flags</th></tr></thead>';
-    html += '<tbody>';
-
-    for (const p of data.personaReview) {
-      const riskPct = (p.risk * 100).toFixed(0);
-      const riskColor = p.risk > 0.6 ? '#dc2743' : p.risk > 0.3 ? '#f1c40f' : '#2ecc71';
-      const flagsHtml = p.flags.length === 0
-        ? '<span class="flag-tag clean">CLEAN</span>'
-        : p.flags.map(f => '<span class="flag-tag">' + f.replace(/_/g, ' ') + '</span>').join('');
-
-      html += '<tr>';
-      html += '<td style="color:#3897f0;font-weight:600">' + p.id + '</td>';
-      html += '<td>' + p.name + '</td>';
-      html += '<td>' + p.total + '</td>';
-      html += '<td style="color:#dc2743">' + p.realLikes + '</td>';
-      html += '<td style="color:#666">' + p.decoyLikes + '</td>';
-      html += '<td style="color:#8a3ab9">' + p.passive + '</td>';
-      html += '<td><div class="risk-bar"><div class="risk-fill" style="width:' + riskPct + '%;background:' + riskColor + '"></div></div> <span style="color:' + riskColor + ';font-size:11px">' + riskPct + '%</span></td>';
-      html += '<td>' + flagsHtml + '</td>';
-      html += '</tr>';
-    }
-
-    html += '</tbody></table></div>';
-    document.getElementById('reviewContent').innerHTML = html;
-  }
-
-  // ─── Real session ───────────────────────
-  function startRealSession() {
-    const url = document.getElementById('targetUrl').value.trim();
-    if (!url) return;
-    document.getElementById('btnReal').disabled = true;
-    document.getElementById('realStatus').textContent = 'Launching Chrome...';
-    document.getElementById('realStatus').className = 'status-text active';
-    document.getElementById('realFeed').innerHTML = '';
-
-    fetch('/api/real-session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetUrl: url })
-    });
-  }
-
-  es.addEventListener('real-start', (e) => {
-    const d = JSON.parse(e.data);
-    document.getElementById('realStatus').textContent = 'Session running — watch the Chrome window...';
-    addRealEntry('start', 'Session started for ' + d.targetUrl);
-  });
-
-  es.addEventListener('real-event', (e) => {
-    const d = JSON.parse(e.data);
-    addRealEntry(d.type, d.detail);
-  });
-
-  es.addEventListener('real-done', (e) => {
-    const d = JSON.parse(e.data);
-    document.getElementById('realStatus').textContent = 'Session complete — ' + d.total + ' actions';
-    document.getElementById('realStatus').className = 'status-text';
-    document.getElementById('btnReal').disabled = false;
-    addRealEntry('done', 'Session finished. ' + d.total + ' total actions.');
-  });
-
-  es.addEventListener('real-error', (e) => {
-    const d = JSON.parse(e.data);
-    document.getElementById('realStatus').textContent = 'Error: ' + d.message;
-    document.getElementById('realStatus').className = 'status-text';
-    document.getElementById('btnReal').disabled = false;
-    addRealEntry('error', d.message);
-  });
-
-  function addRealEntry(type, detail) {
-    const feed = document.getElementById('realFeed');
-    const time = new Date().toLocaleTimeString();
-    const colors = { target: '#f09433', decoy: '#444', reel: '#a855f7', browse: '#2ecc71',
-                     scroll: '#333', start: '#3897f0', done: '#2ecc71', error: '#dc2743' };
-    const color = colors[type] || '#888';
-    feed.innerHTML += '<div class="feed-entry">' +
-      '<span class="time">' + time + '</span>' +
-      '<span style="color:' + color + '; font-weight:600; min-width:70px;">' + type.toUpperCase() + '</span>' +
-      '<span style="color:#ccc;">' + detail + '</span></div>';
-    feed.scrollTop = feed.scrollHeight;
-  }
+// ─── Init ─────────────────────────────
+loadPersonas();
 </script>
 
 </body>
@@ -1082,6 +1785,6 @@ function fakeProfilePage(username) {
 
 // ─── Start ──────────────────────────────────────────────────────
 app.listen(PORT, () => {
-  console.log(`\n  Fake Engagement Lab running at http://localhost:${PORT}\n`);
-  console.log("  50 personas | passive browsing | detection analysis\n");
+  console.log(`\\n  Engagement Hunter running at http://localhost:${PORT}\\n`);
+  console.log("  50 personas | 6 archetypes | live + simulation modes\\n");
 });
